@@ -12,6 +12,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../application/auto_sync_controller.dart';
 import '../../application/home_navigation.dart';
+import '../../application/live_activity_controller.dart';
 import '../../application/settings_controller.dart';
 import '../../application/vault_controller.dart';
 import '../../domain/models/settings.dart';
@@ -30,6 +31,8 @@ import '../widgets/keychain_sheet.dart';
 import '../widgets/custom_background.dart';
 import '../widgets/ai_providers_page.dart';
 import '../widgets/github_manual_config.dart';
+import '../../infrastructure/ai/ai_agent_step.dart';
+import '../widgets/ai_approval.dart';
 
 part 'settings_screen_dialogs.dart';
 
@@ -209,8 +212,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   Widget _indexPage(BuildContext context) {
     final settings = ref.watch(settingsControllerProvider);
     final scheme = Theme.of(context).colorScheme;
-    final themeName =
-        NetcattyTheme.resolve(Theme.of(context).brightness, uiThemeId).name;
+    final themeName = NetcattyTheme.resolve(
+      Theme.of(context).brightness,
+      uiThemeId,
+    ).name;
     return Scaffold(
       appBar: AppBar(title: const LText('设置')),
       body: ListView(
@@ -321,6 +326,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           ]),
           _groupLabel('Catty Agent'),
           _group([
+            _navRow(
+              key: const ValueKey('settings-agent'),
+              icon: Icons.shield_outlined,
+              title: '执行权限',
+              value: AiApprovalMode.fromId(settings.aiApprovalMode).label,
+              section: _SettingsSection.agent,
+            ),
             _navRow(
               icon: Icons.auto_awesome_outlined,
               title: '管理多个 AI 服务商',
@@ -443,8 +455,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         ],
                         selected: {customBackgroundScope},
                         onSelectionChanged: (value) => _setAppearance(
-                          () => customBackgroundScope = value.first,
-                        ),
+                            () => customBackgroundScope = value.first),
                       ),
                       const SizedBox(height: 6),
                       Align(
@@ -463,9 +474,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         children: [
                           Expanded(
                             child: OutlinedButton.icon(
-                              key: const ValueKey(
-                                'custom-background-picker',
-                              ),
+                              key: const ValueKey('custom-background-picker'),
                               onPressed: _pickBackgroundImage,
                               icon: const Icon(Icons.image_outlined),
                               label: LText(
@@ -478,9 +487,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                           if (customBackgroundPath.isNotEmpty) ...[
                             const SizedBox(width: 8),
                             IconButton.outlined(
-                              key: const ValueKey(
-                                'custom-background-remove',
-                              ),
+                              key: const ValueKey('custom-background-remove'),
                               tooltip: localized('移除背景图片'),
                               onPressed: _removeBackgroundImage,
                               icon: const Icon(Icons.delete_outline),
@@ -493,9 +500,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                           const LText('背景不透明度'),
                           Expanded(
                             child: Slider(
-                              key: const ValueKey(
-                                'custom-background-opacity',
-                              ),
+                              key: const ValueKey('custom-background-opacity'),
                               value: customBackgroundOpacity,
                               min: 0.05,
                               max: 1,
@@ -503,8 +508,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                               label:
                                   '${(customBackgroundOpacity * 100).round()}%',
                               onChanged: (value) => setState(
-                                () => customBackgroundOpacity = value,
-                              ),
+                                  () => customBackgroundOpacity = value),
                               onChangeEnd: (_) => _autoSaveAppearance(),
                             ),
                           ),
@@ -528,16 +532,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                               in supportedCustomBackgroundAlignments)
                             DropdownMenuItem(
                               value: value,
-                              child: LText(
-                                _backgroundAlignmentLabel(value),
-                              ),
+                              child: LText(_backgroundAlignmentLabel(value)),
                             ),
                         ],
                         onChanged: (value) {
                           if (value != null) {
                             _setAppearance(
-                              () => customBackgroundAlignment = value,
-                            );
+                                () => customBackgroundAlignment = value);
                           }
                         },
                       ),
@@ -577,9 +578,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     SwitchListTile(
                       contentPadding: EdgeInsets.zero,
                       title: const LText('系统安全键盘'),
-                      subtitle: const LText(
-                        '使用系统密码键盘并关闭联想学习；终端快捷键仍可输入 Ctrl 组合键',
-                      ),
+                      subtitle:
+                          const LText('使用系统密码键盘并关闭联想学习；终端快捷键仍可输入 Ctrl 组合键'),
                       value: terminalSecureKeyboard,
                       onChanged: _savingTerminalSecureKeyboard
                           ? null
@@ -640,9 +640,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       key: const ValueKey('host-tap-connects'),
                       contentPadding: EdgeInsets.zero,
                       title: const LText('点击主机直接连接'),
-                      subtitle: const LText(
-                        '长按主机查看详情、复制 IP；关闭后点击主机先显示详情',
-                      ),
+                      subtitle: const LText('长按主机查看详情、复制 IP；关闭后点击主机先显示详情'),
                       value:
                           ref.watch(settingsControllerProvider).hostTapConnects,
                       onChanged: (value) => ref
@@ -665,9 +663,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       key: const ValueKey('live-activity-enabled'),
                       contentPadding: EdgeInsets.zero,
                       title: const LText('灵动岛显示连接'),
-                      subtitle: const LText(
-                        '切到后台时在灵动岛和锁屏显示已连接的服务器、连接时长',
-                      ),
+                      subtitle: const LText('切到后台时在灵动岛和锁屏显示已连接的服务器、连接时长'),
                       value: ref
                           .watch(settingsControllerProvider)
                           .liveActivityEnabled,
@@ -679,9 +675,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       key: const ValueKey('live-activity-command'),
                       contentPadding: EdgeInsets.zero,
                       title: const LText('灵动岛显示最近命令'),
-                      subtitle: const LText(
-                        '展开灵动岛或在锁屏上显示最后执行的命令；命令里有密码等敏感内容时建议关闭',
-                      ),
+                      subtitle:
+                          const LText('展开灵动岛或在锁屏上显示最后执行的命令；命令里有密码等敏感内容时建议关闭'),
                       value: ref
                           .watch(settingsControllerProvider)
                           .liveActivityShowCommand,
@@ -691,6 +686,48 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                           ? (value) => ref
                               .read(settingsControllerProvider.notifier)
                               .updateLiveActivityShowCommand(value)
+                          : null,
+                    ),
+                    SwitchListTile(
+                      key: const ValueKey('live-activity-catty'),
+                      contentPadding: EdgeInsets.zero,
+                      title: const LText('Catty 后台提醒'),
+                      subtitle: const LText(
+                        '切到后台后，Catty 回答完成、出错或等你确认命令时提醒你：开启下面的定位时在灵动岛提醒，否则发系统通知',
+                      ),
+                      value: ref
+                          .watch(settingsControllerProvider)
+                          .aiBackgroundAlerts,
+                      onChanged: _setBackgroundAlerts,
+                    ),
+                    SwitchListTile(
+                      key: const ValueKey('live-activity-catty-details'),
+                      contentPadding: EdgeInsets.zero,
+                      title: const LText('Catty 提醒显示详情'),
+                      subtitle: const LText('在锁屏和通知中显示经过脱敏的提问、命令和回复，可能包含敏感信息'),
+                      value: ref
+                          .watch(settingsControllerProvider)
+                          .aiBackgroundAlertDetails,
+                      onChanged: ref
+                              .watch(settingsControllerProvider)
+                              .aiBackgroundAlerts
+                          ? _setBackgroundAlertDetails
+                          : null,
+                    ),
+                    SwitchListTile(
+                      key: const ValueKey('live-activity-catty-location'),
+                      contentPadding: EdgeInsets.zero,
+                      title: const LText('Catty 处理时用定位保持后台'),
+                      subtitle: const LText(
+                        'iOS 只允许用定位运行的 App 在后台更新灵动岛。开启后仅在 Catty 处理期间使用低精度定位，状态栏会显示定位图标；不记录、不上传位置',
+                      ),
+                      value: ref
+                          .watch(settingsControllerProvider)
+                          .aiBackgroundLocation,
+                      onChanged: ref
+                              .watch(settingsControllerProvider)
+                              .aiBackgroundAlerts
+                          ? _setBackgroundLocation
                           : null,
                     ),
                   ],
@@ -794,9 +831,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                           Expanded(
                             child: TextField(
                               controller: s3Bucket,
-                              decoration: LInputDecoration(
-                                labelText: 'Bucket',
-                              ),
+                              decoration: LInputDecoration(labelText: 'Bucket'),
                             ),
                           ),
                         ],
@@ -804,26 +839,23 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       const SizedBox(height: 10),
                       TextField(
                         controller: s3AccessKeyId,
-                        decoration: LInputDecoration(
-                          labelText: 'Access Key ID',
-                        ),
+                        decoration:
+                            LInputDecoration(labelText: 'Access Key ID'),
                       ),
                       const SizedBox(height: 10),
                       TextField(
                         controller: providerSecret,
                         obscureText: true,
                         onChanged: (_) => setState(() {}),
-                        decoration: LInputDecoration(
-                          labelText: 'Secret Access Key',
-                        ),
+                        decoration:
+                            LInputDecoration(labelText: 'Secret Access Key'),
                       ),
                       const SizedBox(height: 10),
                       TextField(
                         controller: s3SessionToken,
                         obscureText: true,
-                        decoration: LInputDecoration(
-                          labelText: 'Session Token（可选）',
-                        ),
+                        decoration:
+                            LInputDecoration(labelText: 'Session Token（可选）'),
                       ),
                       const SizedBox(height: 10),
                       TextField(
@@ -836,9 +868,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       SwitchListTile(
                         contentPadding: EdgeInsets.zero,
                         title: const LText('使用路径式访问'),
-                        subtitle: const LText(
-                          '兼容 MinIO 等自建 S3，默认开启',
-                        ),
+                        subtitle: const LText('兼容 MinIO 等自建 S3，默认开启'),
                         value: s3ForcePathStyle,
                         onChanged: (value) =>
                             setState(() => s3ForcePathStyle = value),
@@ -846,9 +876,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       SwitchListTile(
                         contentPadding: EdgeInsets.zero,
                         title: const LText('允许不安全连接'),
-                        subtitle: const LText(
-                          '仅用于 HTTP 或自签名 HTTPS，存在安全风险',
-                        ),
+                        subtitle: const LText('仅用于 HTTP 或自签名 HTTPS，存在安全风险'),
                         value: s3AllowInsecure,
                         onChanged: (value) =>
                             setState(() => s3AllowInsecure = value),
@@ -901,17 +929,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       const SizedBox(height: 10),
                       _syncVersionsCard(),
                       GitHubManualConfig(
-                          resourceId: resourceId,
-                          secret: providerSecret,
-                          onSecretChanged: (_) => setState(() {})),
+                        resourceId: resourceId,
+                        secret: providerSecret,
+                        onSecretChanged: (_) => setState(() {}),
+                      ),
                     ],
                     const SizedBox(height: 10),
                     TextField(
                       controller: masterPassword,
                       obscureText: true,
-                      decoration: LInputDecoration(
-                        labelText: 'Netcatty 同步主密码',
-                      ),
+                      decoration: LInputDecoration(labelText: 'Netcatty 同步主密码'),
                     ),
                     const SizedBox(height: 6),
                     SwitchListTile(
@@ -920,9 +947,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       secondary: autoSyncState.syncing
                           ? const SizedBox.square(
                               dimension: 24,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2.5,
-                              ),
+                              child:
+                                  CircularProgressIndicator(strokeWidth: 2.5),
                             )
                           : const Icon(Icons.sync_outlined),
                       title: const LText('自动同步'),
@@ -950,6 +976,33 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               ),
             ),
             _note('兼容桌面端 netcatty-vault.json 加密格式'),
+          ]),
+        _SettingsSection.agent => _page('执行权限', [
+            _group([
+              for (final mode in AiApprovalMode.values)
+                ListTile(
+                  key: ValueKey('approval-${mode.id}'),
+                  minTileHeight: 60,
+                  leading: Icon(
+                    mode.icon,
+                    color: mode.color(Theme.of(context).colorScheme),
+                  ),
+                  title: LText(mode.label),
+                  subtitle: LText(mode.description),
+                  trailing:
+                      ref.watch(settingsControllerProvider).aiApprovalMode ==
+                              mode.id
+                          ? Icon(
+                              Icons.check,
+                              color: Theme.of(context).colorScheme.primary,
+                            )
+                          : null,
+                  onTap: () => _setApprovalMode(mode),
+                ),
+            ]),
+            _note(
+              'Catty 的命令在单独的 SSH 通道里运行，不会影响你正在用的终端。删除文件、格式化磁盘、重启机器、清空防火墙等高危命令在任何模式下都会先问你。聊天窗口输入框左侧也可以随时切换。',
+            ),
           ]),
         _SettingsSection.security => _page('安全与隐私', [
             const Card(
@@ -1066,6 +1119,75 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         'en' => 'English',
         _ => '简体中文',
       };
+
+  Future<void> _setBackgroundAlerts(bool value) async {
+    final current = await ref.read(vaultRepositoryProvider).loadSettings();
+    await ref
+        .read(settingsControllerProvider.notifier)
+        .update(current.copyWith(aiBackgroundAlerts: value));
+    if (value) {
+      unawaited(
+        ref
+            .read(liveActivityControllerProvider)
+            .requestNotificationPermission(),
+      );
+    }
+  }
+
+  Future<void> _setBackgroundAlertDetails(bool value) async {
+    final current = await ref.read(vaultRepositoryProvider).loadSettings();
+    await ref
+        .read(settingsControllerProvider.notifier)
+        .update(current.copyWith(aiBackgroundAlertDetails: value));
+  }
+
+  Future<void> _setBackgroundLocation(bool value) async {
+    final current = await ref.read(vaultRepositoryProvider).loadSettings();
+    await ref
+        .read(settingsControllerProvider.notifier)
+        .update(current.copyWith(aiBackgroundLocation: value));
+    if (!value) return;
+    final status = await ref
+        .read(liveActivityControllerProvider)
+        .requestLocationPermission();
+    if (!mounted || status == 'authorized' || status == 'unsupported') return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: LText('没有定位权限：请在系统设置 → Netcatty → 位置里选择「使用 App 期间」'),
+      ),
+    );
+  }
+
+  Future<void> _setApprovalMode(AiApprovalMode mode) async {
+    if (mode == AiApprovalMode.auto) {
+      final confirmed = await showDialog<bool>(
+            context: context,
+            builder: (context) => AlertDialog(
+              icon: const Icon(Icons.bolt),
+              title: const LText('切换到完全自动？'),
+              content: const LText(
+                'Catty 会自己执行修改系统的命令（安装、重启服务、修改配置等），只有删除、格式化、重启机器等高危命令才会先问你。建议只在你清楚任务内容时使用。',
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(context, false),
+                  child: const LText('取消'),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.pop(context, true),
+                  child: const LText('切换'),
+                ),
+              ],
+            ),
+          ) ??
+          false;
+      if (!confirmed || !mounted) return;
+    }
+    final current = await ref.read(vaultRepositoryProvider).loadSettings();
+    await ref
+        .read(settingsControllerProvider.notifier)
+        .update(current.copyWith(aiApprovalMode: mode.id));
+  }
 
   /// Appearance changes apply immediately, like iOS settings.
   void _setAppearance(VoidCallback change) {
@@ -1344,9 +1466,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       if (enabled) await _saveSync();
       final repository = ref.read(vaultRepositoryProvider);
       final current = await repository.loadSettings();
-      await ref.read(settingsControllerProvider.notifier).update(
-            current.copyWith(autoSyncEnabled: enabled),
-          );
+      await ref
+          .read(settingsControllerProvider.notifier)
+          .update(current.copyWith(autoSyncEnabled: enabled));
       if (mounted) setState(() => autoSyncEnabled = enabled);
       _message(enabled ? '自动同步已开启' : '自动同步已关闭');
     } on Object catch (error) {
@@ -1356,9 +1478,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     }
   }
 
-  Future<void> _refreshSyncVersions({
-    bool saveConfiguration = false,
-  }) async {
+  Future<void> _refreshSyncVersions({bool saveConfiguration = false}) async {
     if ((provider != SyncProviderType.githubGist &&
             provider != SyncProviderType.s3) ||
         providerSecret.text.isEmpty) {
@@ -1423,10 +1543,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       final token = await showDialog<String>(
         context: context,
         barrierDismissible: false,
-        builder: (_) => _GitHubDeviceFlowDialog(
-          authorization: authorization,
-          auth: auth,
-        ),
+        builder: (_) =>
+            _GitHubDeviceFlowDialog(authorization: authorization, auth: auth),
       );
       if (token == null || !mounted) return;
       providerSecret.text = token;
@@ -1485,11 +1603,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           content: Text('$error\n\n仅当你确认这些删除是本人操作时才继续。'),
           actions: [
             TextButton(
-                onPressed: () => Navigator.pop(context, false),
-                child: const Text('取消')),
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('取消'),
+            ),
             TextButton(
-                onPressed: () => Navigator.pop(context, true),
-                child: const Text('确认删除并同步')),
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('确认删除并同步'),
+            ),
           ],
         ),
       );
@@ -1505,11 +1625,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     try {
       final repository = ref.read(vaultRepositoryProvider);
       await repository.aiWorkspace.migrateLegacyProvider(
-          await repository.loadSettings(),
-          await repository.readAiApiKey() ?? '');
+        await repository.loadSettings(),
+        await repository.readAiApiKey() ?? '',
+      );
       if (!mounted) return;
-      await Navigator.of(context).push(MaterialPageRoute<void>(
-          builder: (_) => AiProvidersPage(workspace: repository.aiWorkspace)));
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => AiProvidersPage(workspace: repository.aiWorkspace),
+        ),
+      );
     } catch (error) {
       if (mounted) _message('$error');
     }
@@ -1533,9 +1657,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 customBackgroundAlignment,
               ),
               gaplessPlayback: true,
-              errorBuilder: (_, __, ___) => const Center(
-                child: LText('背景图片无法读取，请重新选择'),
-              ),
+              errorBuilder: (_, __, ___) =>
+                  const Center(child: LText('背景图片无法读取，请重新选择')),
             ),
           ),
         ),
@@ -1654,10 +1777,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       context: context,
       useSafeArea: true,
       isScrollControlled: true,
-      builder: (_) => _ThemePicker(
-        brightness: brightness,
-        selectedId: uiThemeId,
-      ),
+      builder: (_) =>
+          _ThemePicker(brightness: brightness, selectedId: uiThemeId),
     );
     if (selected != null && mounted) _setAppearance(() => uiThemeId = selected);
   }
@@ -1722,4 +1843,12 @@ class _AdaptiveSyncProviderLabel extends StatelessWidget {
       );
 }
 
-enum _SettingsSection { appearance, terminal, island, language, sync, security }
+enum _SettingsSection {
+  appearance,
+  terminal,
+  island,
+  language,
+  sync,
+  agent,
+  security,
+}

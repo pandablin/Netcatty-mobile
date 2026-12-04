@@ -1,0 +1,36 @@
+{
+  "review_date": "2026-12-04",
+  "upstream_repository": "https://github.com/wxte/Netcatty-mobile",
+  "upstream_commit": "15a5076931694d5e973b19a94aa80c475f54a292",
+  "base_commit": "ddb6560f44c5a54d435ec122806984050cbe4ed5",
+  "scope": {
+    "upstream_changed_files": 47,
+    "upstream_added_lines": 7522,
+    "new_dependency_versions": false,
+    "new_hidden_network_endpoint_found": false
+  },
+  "conclusion": "No definitive malicious backdoor identified by incremental static review; two concrete security defects fixed. This is not a complete absence-of-vulnerabilities guarantee.",
+  "fixed_findings": [
+    {
+      "priority": "P1",
+      "issue": "Default readonly agent execution and command classification bypasses",
+      "resolution": "Default and unknown execution modes require confirmation; interpreter/write/network/destructive flag and wrapper/path cases handled conservatively. Classifier is not a shell sandbox."
+    },
+    {
+      "priority": "P2",
+      "issue": "Lock-screen notification details bypassed configured redaction",
+      "resolution": "AI details are opt-in and default off; previews use the same configured redaction as AI requests."
+    }
+  ],
+  "data_flow_notice": "Independent SSH command output is sent to the user-configured AI endpoint; terminal-context upload setting does not disable these command results. Updated risk acknowledgment uses a new version.",
+  "ios_location": "Default off and user-permission gated; no coordinate storage/upload identified in reviewed changes.",
+  "verification_before_ci": {
+    "pure_dart_security_probe_checks": 166,
+    "python_release_protocol_tests": 109,
+    "python_protocol_tests_skipped_on_windows": 5,
+    "python_upstream_fixture_tests": 20,
+    "dart_format_files": 153,
+    "dart_format_changes_required": 0
+  },
+  "full_flutter_and_native_build_verification": "Performed by GitHub Actions for the immutable candidate commit; consult linked release manifests and Actions run."
+}

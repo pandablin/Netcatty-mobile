@@ -45,6 +45,12 @@ import UIKit
         result(FlutterMethodNotImplemented)
       }
     }
+    // Terminal PiP needs the audio session active; Live Activity updates
+    // reach the island while PiP runs anyway.
+    sshBackgroundAudioKeeper.canSuspend = { [weak self] in
+      self?.isTerminalPictureInPictureActive != true
+    }
+    LiveActivityBridge.keepAliveAudio = sshBackgroundAudioKeeper
     liveActivityChannel = LiveActivityBridge.register(
       messenger: engineBridge.applicationRegistrar.messenger()
     )
@@ -75,6 +81,9 @@ import UIKit
           result(false)
           return
         }
+        // PiP needs the playback session; Live Activity updates reach the
+        // island while PiP runs anyway.
+        self.sshBackgroundAudioKeeper.releaseAllSuspensions()
         controller.start(
           arguments: arguments,
           sourceView: self.activeViewController()?.view
@@ -169,11 +178,20 @@ import UIKit
   }
 }
 
-private final class SshBackgroundAudioKeeper {
+private final class SshBackgroundAudioKeeper: KeepAliveAudioControl {
   private var engine = AVAudioEngine()
   private var sourceNode: AVAudioSourceNode?
   private var desiredActive = false
   private var observers: [NSObjectProtocol] = []
+
+  /// Whether the audio may stop while Catty's background task runs.
+  var canSuspend: () -> Bool = { true }
+  /// Why the audio is stopped: background location keeps the app running
+  /// for Catty (see KeepAliveAudioControl).
+  private var suspensions = Set<String>()
+  private var suspended: Bool { !suspensions.isEmpty }
+  private var restoreTask: UIBackgroundTaskIdentifier = .invalid
+  private var resumeAttempts = 0
 
   init() {
     let center = NotificationCenter.default
@@ -229,7 +247,7 @@ private final class SshBackgroundAudioKeeper {
   }
 
   private func start() {
-    guard desiredActive else { return }
+    guard desiredActive, !suspended else { return }
     let session = AVAudioSession.sharedInstance()
     do {
       try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
@@ -272,6 +290,77 @@ private final class SshBackgroundAudioKeeper {
         options: [.notifyOthersOnDeactivation]
       )
     }
+  }
+
+  // MARK: Catty background location
+
+  func setSuspended(_ suspend: Bool, reason: String) {
+    if suspend {
+      guard !suspensions.contains(reason), canSuspend() else { return }
+      let wasSuspended = suspended
+      suspensions.insert(reason)
+      guard !wasSuspended else { return }
+      engine.stop()
+      let session = AVAudioSession.sharedInstance()
+      try? session.setActive(false)
+      try? session.setCategory(.ambient, mode: .default, options: [.mixWithOthers])
+      return
+    }
+    guard suspensions.remove(reason) != nil, !suspended else { return }
+    resumeAudio()
+  }
+
+  func releaseAllSuspensions() {
+    guard suspended else { return }
+    suspensions.removeAll()
+    resumeAudio()
+  }
+
+  private func resumeAudio() {
+    resumeAttempts = 0
+    // Background time while the audio comes back, so iOS cannot suspend
+    // the app in between and drop the SSH connections.
+    if restoreTask == .invalid {
+      restoreTask = UIApplication.shared.beginBackgroundTask(
+        withName: "Resume SSH keep-alive audio"
+      ) { [weak self] in
+        self?.start()
+        self?.endRestoreTask()
+      }
+    }
+    restoreAudio()
+  }
+
+  /// Restarts the silent audio, retrying for a few seconds.
+  private func restoreAudio() {
+    guard !suspended else {
+      endRestoreTask()
+      return
+    }
+    if desiredActive && !engine.isRunning {
+      if resumeAttempts >= 2 {
+        engine.stop()
+        engine = AVAudioEngine()
+        sourceNode = nil
+      }
+      start()
+    }
+    if !desiredActive || engine.isRunning || resumeAttempts >= 6 {
+      endRestoreTask()
+      return
+    }
+    resumeAttempts += 1
+    DispatchQueue.main.asyncAfter(
+      deadline: .now() + 0.5 * Double(resumeAttempts)
+    ) { [weak self] in
+      self?.restoreAudio()
+    }
+  }
+
+  private func endRestoreTask() {
+    guard restoreTask != .invalid else { return }
+    UIApplication.shared.endBackgroundTask(restoreTask)
+    restoreTask = .invalid
   }
 
   private func rebuildAndResume() {

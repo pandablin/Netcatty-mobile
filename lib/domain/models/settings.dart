@@ -43,11 +43,7 @@ class TerminalCustomKey {
   final String label;
   final String value;
 
-  Map<String, dynamic> toJson() => {
-        'id': id,
-        'label': label,
-        'value': value,
-      };
+  Map<String, dynamic> toJson() => {'id': id, 'label': label, 'value': value};
 }
 
 class AppSettings {
@@ -76,6 +72,10 @@ class AppSettings {
     this.aiModels = const [defaultAiModel],
     this.aiReasoningEffort = defaultAiReasoningEffort,
     this.aiIncludeTerminalContext = false,
+    this.aiApprovalMode = 'confirm',
+    this.aiBackgroundAlerts = true,
+    this.aiBackgroundAlertDetails = false,
+    this.aiBackgroundLocation = false,
     this.autoSyncEnabled = false,
     this.terminalQuickKeys = defaultTerminalQuickKeys,
     this.terminalCustomKeys = const [],
@@ -84,13 +84,16 @@ class AppSettings {
   factory AppSettings.fromJson(Map<String, dynamic> json) {
     final customKeys = (json['terminalCustomKeys'] as List? ?? const [])
         .whereType<Map>()
-        .map((value) => TerminalCustomKey.fromJson(
-              Map<String, dynamic>.from(value),
-            ))
-        .where((key) =>
-            key.id.startsWith('custom-') &&
-            key.label.isNotEmpty &&
-            key.value.isNotEmpty)
+        .map(
+          (value) =>
+              TerminalCustomKey.fromJson(Map<String, dynamic>.from(value)),
+        )
+        .where(
+          (key) =>
+              key.id.startsWith('custom-') &&
+              key.label.isNotEmpty &&
+              key.value.isNotEmpty,
+        )
         .toList(growable: false);
     final supported = {
       ...supportedTerminalQuickKeys,
@@ -119,8 +122,11 @@ class AppSettings {
       themeMode: json['themeMode']?.toString() ?? 'dark',
       uiThemeId: json['uiThemeId']?.toString() ?? 'claude',
       serverViewMode: _serverViewMode(json['serverViewMode']?.toString()),
-      hostSortMode: const {'name', 'recent', 'manual'}
-              .contains(json['hostSortMode']?.toString())
+      hostSortMode: const {
+        'name',
+        'recent',
+        'manual',
+      }.contains(json['hostSortMode']?.toString())
           ? json['hostSortMode'].toString()
           : 'name',
       hostOrder: List<String>.unmodifiable(
@@ -157,6 +163,17 @@ class AppSettings {
         json['aiReasoningEffort']?.toString(),
       ),
       aiIncludeTerminalContext: json['aiIncludeTerminalContext'] == true,
+      aiApprovalMode: const {
+        'suggest',
+        'confirm',
+        'readonly',
+        'auto',
+      }.contains(json['aiApprovalMode'])
+          ? json['aiApprovalMode'] as String
+          : 'confirm',
+      aiBackgroundAlerts: json['aiBackgroundAlerts'] != false,
+      aiBackgroundAlertDetails: json['aiBackgroundAlertDetails'] == true,
+      aiBackgroundLocation: json['aiBackgroundLocation'] == true,
       autoSyncEnabled: json['autoSyncEnabled'] == true,
       terminalQuickKeys: order,
       terminalCustomKeys: customKeys,
@@ -206,6 +223,24 @@ class AppSettings {
   final List<String> aiModels;
   final String aiReasoningEffort;
   final bool aiIncludeTerminalContext;
+
+  /// Catty Agent permission: 'suggest' (only suggests commands), 'confirm'
+  /// (asks before every command), 'readonly' (runs read-only commands on its
+  /// own, asks for changes) or 'auto' (asks only for dangerous commands).
+  final String aiApprovalMode;
+
+  /// Alert in the Dynamic Island (or a notification) when Catty finishes or
+  /// waits for approval while the app is in the background.
+  final bool aiBackgroundAlerts;
+
+  /// Explicit opt-in for private chat details on the Lock Screen and in
+  /// notifications, separate from the terminal's last-command setting.
+  final bool aiBackgroundAlertDetails;
+
+  /// While Catty works, keep the app running with low-accuracy background
+  /// location instead of silent audio, so the Dynamic Island updates (iOS
+  /// drops Live Activity updates from background-audio apps).
+  final bool aiBackgroundLocation;
   final bool autoSyncEnabled;
   final List<String> terminalQuickKeys;
   final List<TerminalCustomKey> terminalCustomKeys;
@@ -235,6 +270,10 @@ class AppSettings {
     List<String>? aiModels,
     String? aiReasoningEffort,
     bool? aiIncludeTerminalContext,
+    String? aiApprovalMode,
+    bool? aiBackgroundAlerts,
+    bool? aiBackgroundAlertDetails,
+    bool? aiBackgroundLocation,
     bool? autoSyncEnabled,
     List<String>? terminalQuickKeys,
     List<TerminalCustomKey>? terminalCustomKeys,
@@ -273,6 +312,11 @@ class AppSettings {
         aiReasoningEffort: aiReasoningEffort ?? this.aiReasoningEffort,
         aiIncludeTerminalContext:
             aiIncludeTerminalContext ?? this.aiIncludeTerminalContext,
+        aiApprovalMode: aiApprovalMode ?? this.aiApprovalMode,
+        aiBackgroundAlerts: aiBackgroundAlerts ?? this.aiBackgroundAlerts,
+        aiBackgroundAlertDetails:
+            aiBackgroundAlertDetails ?? this.aiBackgroundAlertDetails,
+        aiBackgroundLocation: aiBackgroundLocation ?? this.aiBackgroundLocation,
         autoSyncEnabled: autoSyncEnabled ?? this.autoSyncEnabled,
         terminalQuickKeys: terminalQuickKeys ?? this.terminalQuickKeys,
         terminalCustomKeys: terminalCustomKeys ?? this.terminalCustomKeys,
@@ -303,6 +347,10 @@ class AppSettings {
         'aiModels': aiModels,
         'aiReasoningEffort': aiReasoningEffort,
         'aiIncludeTerminalContext': aiIncludeTerminalContext,
+        'aiApprovalMode': aiApprovalMode,
+        'aiBackgroundAlerts': aiBackgroundAlerts,
+        'aiBackgroundAlertDetails': aiBackgroundAlertDetails,
+        'aiBackgroundLocation': aiBackgroundLocation,
         'autoSyncEnabled': autoSyncEnabled,
         'terminalQuickKeys': terminalQuickKeys,
         'terminalCustomKeys':

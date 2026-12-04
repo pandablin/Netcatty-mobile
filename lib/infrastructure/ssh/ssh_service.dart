@@ -9,6 +9,8 @@ import 'package:xterm2/xterm.dart';
 import '../../domain/models/host.dart';
 import '../../domain/models/server_stats.dart';
 import 'server_monitor_service.dart';
+import 'server_network_service.dart';
+import 'server_process_service.dart';
 import 'ssh_identity.dart';
 import 'terminal_input_filter.dart';
 
@@ -105,6 +107,8 @@ class ActiveTerminalSession {
   /// When this connection (or its latest reconnect) was established.
   final DateTime connectedAt = DateTime.now();
   SessionMonitor? monitor;
+  ProcessMonitor? processMonitor;
+  NetworkMonitor? networkMonitor;
 
   SSHClient? get sshClient => sshClients.isEmpty ? null : sshClients.last;
   bool get isSsh => sshClient != null;
@@ -123,6 +127,8 @@ class ActiveTerminalSession {
 
   void abort() {
     monitor?.stop();
+    processMonitor?.stop();
+    networkMonitor?.stop();
     connected = false;
     sshSession?.close();
     for (final client in sshClients.reversed) {
@@ -133,6 +139,8 @@ class ActiveTerminalSession {
 
   Future<void> close() async {
     monitor?.stop();
+    processMonitor?.stop();
+    networkMonitor?.stop();
     closedByUser = true;
     connected = false;
     sshSession?.close();

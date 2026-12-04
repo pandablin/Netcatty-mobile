@@ -70,13 +70,18 @@ class _NetcattyAppState extends ConsumerState<NetcattyApp>
       ref.read(sessionControllerProvider.notifier).setBackgrounded(false);
       ref.read(autoSyncControllerProvider.notifier).onAppResumed();
       // A Live Activity can only be started in the foreground; retry here.
-      ref.read(liveActivityControllerProvider).schedule();
+      // Catty alerts shown while away are done once the user is back.
+      ref.read(liveActivityControllerProvider)
+        ..schedule()
+        ..setBackground(false);
     } else if (state == AppLifecycleState.inactive ||
         state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden) {
       ConnectionPlatformService.beginBackgroundGrace();
       if (state != AppLifecycleState.inactive) {
         ref.read(sessionControllerProvider.notifier).setBackgrounded(true);
+        // Shows Catty's state (e.g. waiting for approval) in the island.
+        ref.read(liveActivityControllerProvider).setBackground(true);
       }
     }
   }

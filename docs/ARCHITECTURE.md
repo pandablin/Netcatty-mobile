@@ -200,14 +200,16 @@ Gist、WebDAV、S3 都在上传后重新读取验证。v2 验证远端版本向�
 
 ## 更新检查
 
-`UpdateCheckService` 调用 GitHub REST API 的 `releases/latest` 端点，读取最新正式 Release 的 `tag_name` 和 `html_url`。设置页使用 `package_info_plus` 获取当前应用版本，忽略 Tag 的 `v` 前缀和 Build Metadata 后进行语义版本比较：
+`UpdateCheckService` 调用本分支的 GitHub REST API `https://api.github.com/repos/pandablin/Netcatty-mobile/releases?per_page=30`，在返回的最近 30 个 Release 中跳过草稿和无效版本标签，纳入预发布版本并选择最高语义版本。服务读取所选 Release 的 `tag_name` 和 `html_url`；设置页使用 `package_info_plus` 获取当前应用版本，忽略 Tag 的 `v` 前缀和 Build Metadata 后进行语义版本比较：
 
 - 版本相同：显示“已是最新版本”。
 - GitHub 版本更高：显示可用更新和最新版本号。
 - 当前版本更高：标记为开发版本，不错误提示降级更新。
 - 网络或响应异常：显示可重试错误，不影响设置页其他功能。
 
-成功状态的卡片始终可跳转到对应 GitHub Release；返回 URL 只接受 `https://github.com`，否则回退到仓库固定的 `/releases/latest` 页面。检查请求不携带 GitHub Token，也不应因为版本检查失败阻塞应用启动。
+成功状态的卡片始终可跳转到对应 GitHub Release。返回 URL 只接受 `https://github.com/pandablin/Netcatty-mobile/releases/tag/<所选标签>`，禁止其他仓库、端口、用户信息、查询参数和片段；不匹配时回退到本仓库固定的 `/releases` 页面。检查请求不携带 GitHub Token，设置页打开时异步检查，失败可点按重试，不阻塞应用启动。
+
+更新入口只负责检查版本并在外部打开下载页面，不自动下载或安装应用，也不校验所选 Release 是否已经包含各平台附件。发布时必须递增语义版本及 Build Number；只增加 `+BUILD` 不会触发新版本提示。Android 覆盖安装仍依赖相同包名、签名及递增的实际 `versionCode`；iOS 未签名 IPA 需要用户使用自己的侧载签名方式重签安装。
 
 ## 主题与资源
 

@@ -25,10 +25,14 @@ ActiveTerminalSession _session(String id, String label, {String? distro}) =>
 void main() {
   group('commandFromPromptLine', () {
     test('reads the command after common prompts', () {
-      expect(commandFromPromptLine('root@jp:~# ping 45.153.247.231'),
-          'ping 45.153.247.231');
       expect(
-          commandFromPromptLine('demo@box:~/src\$ git status'), 'git status');
+        commandFromPromptLine('root@jp:~# ping 45.153.247.231'),
+        'ping 45.153.247.231',
+      );
+      expect(
+        commandFromPromptLine('demo@box:~/src\$ git status'),
+        'git status',
+      );
       expect(commandFromPromptLine('[root@centos ~]# top'), 'top');
       expect(commandFromPromptLine('~/code ❯ ls -la'), 'ls -la');
       expect(commandFromPromptLine('host% make'), 'make');
@@ -36,7 +40,9 @@ void main() {
 
     test('keeps redirections inside the command', () {
       expect(
-          commandFromPromptLine('root@jp:~# echo a > b.txt'), 'echo a > b.txt');
+        commandFromPromptLine('root@jp:~# echo a > b.txt'),
+        'echo a > b.txt',
+      );
     });
 
     test('ignores password prompts and empty commands', () {
@@ -122,11 +128,15 @@ void main() {
 
   group('sessionIdFromDeepLink', () {
     test('accepts the full link and the path Flutter may report', () {
-      expect(sessionIdFromDeepLink(Uri.parse('netcatty:///session/abc-1')),
-          'abc-1');
+      expect(
+        sessionIdFromDeepLink(Uri.parse('netcatty:///session/abc-1')),
+        'abc-1',
+      );
       expect(sessionIdFromDeepLink(Uri.parse('/session/abc-1')), 'abc-1');
-      expect(sessionIdFromDeepLink(Uri.parse('netcatty://session/abc-1')),
-          'abc-1');
+      expect(
+        sessionIdFromDeepLink(Uri.parse('netcatty://session/abc-1')),
+        'abc-1',
+      );
     });
 
     test('ignores other links', () {
@@ -145,5 +155,86 @@ void main() {
       english: false,
     )!;
     expect(payload['activeId'], 's1');
+    expect(payload['alertKind'], '');
+    expect(payload['alertSessionId'], '');
+  });
+
+  test('a Catty alert hides its body by default', () {
+    final state = SessionState(
+      sessions: [_session('s1', 'Aws-JP'), _session('s2', 'Debian-HK')],
+    );
+    final payload = buildLiveActivityPayload(
+      sessions: state,
+      settings: const AppSettings(),
+      lastCommandFor: (_) => null,
+      english: false,
+      alert: CattyAlert(
+        kind: 'approval',
+        title: 'Catty 等你确认高危命令',
+        body: 'rm -rf /var/log/old ${'x' * 300}',
+        sessionId: 's2',
+      ),
+    )!;
+    expect(payload['activeId'], 's1');
+    expect(payload['alertKind'], 'approval');
+    expect(payload['alertTitle'], 'Catty 等你确认高危命令');
+    expect(payload['alertSessionId'], 's2');
+    expect(payload['alertBody'], '');
+    expect(const AppSettings().aiBackgroundAlertDetails, isFalse);
+    expect(AppSettings.fromJson(const {}).aiBackgroundAlertDetails, isFalse);
+    expect(const AppSettings().aiBackgroundAlerts, isTrue);
+    expect(
+      AppSettings.fromJson(const {
+        'aiBackgroundAlerts': false,
+      }).aiBackgroundAlerts,
+      isFalse,
+    );
+    // Background location is opt-in and survives a save.
+    expect(const AppSettings().aiBackgroundLocation, isFalse);
+    expect(
+      AppSettings.fromJson(
+        const AppSettings(aiBackgroundLocation: true).toJson(),
+      ).aiBackgroundLocation,
+      isTrue,
+    );
+  });
+
+  test('Catty previews need a separate opt-in from terminal commands', () {
+    final state = SessionState(sessions: [_session('s1', 'Aws-JP')]);
+    final alert = CattyAlert(
+      kind: 'approval',
+      title: 'Catty 等你确认命令',
+      body: 'echo ${'x' * 300}',
+      sessionId: 's1',
+    );
+    Map<String, Object?> payload(AppSettings settings) =>
+        buildLiveActivityPayload(
+          sessions: state,
+          settings: settings,
+          lastCommandFor: (_) => 'ls',
+          english: false,
+          alert: alert,
+        )!;
+
+    final ordinaryCommand = payload(const AppSettings());
+    expect(ordinaryCommand['command'], 'ls');
+    expect(ordinaryCommand['alertBody'], '');
+
+    final previewOnly = payload(
+      const AppSettings(
+        liveActivityShowCommand: false,
+        aiBackgroundAlertDetails: true,
+      ),
+    );
+    expect(previewOnly['command'], '');
+    final body = previewOnly['alertBody']! as String;
+    expect(body, startsWith('echo '));
+    // Keeps the activity payload far below ActivityKit's 4 KB limit.
+    expect(body.length, lessThanOrEqualTo(141));
+
+    final restored = AppSettings.fromJson(
+      const AppSettings().copyWith(aiBackgroundAlertDetails: true).toJson(),
+    );
+    expect(restored.aiBackgroundAlertDetails, isTrue);
   });
 }

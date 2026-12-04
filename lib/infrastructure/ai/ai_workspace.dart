@@ -2,23 +2,28 @@ import 'dart:async';
 import 'dart:convert';
 
 import '../../domain/models/settings.dart';
+import 'ai_agent_step.dart';
 import 'ai_service.dart';
 
 /// Mobile-only configuration. Never serialized into the desktop vault.
 class AiProviderProfile {
-  const AiProviderProfile(
-      {required this.id,
-      required this.name,
-      required this.endpoint,
-      required this.models,
-      this.apiKey = '',
-      this.jsonMode = false,
-      this.reasoning = true});
+  const AiProviderProfile({
+    required this.id,
+    required this.name,
+    required this.endpoint,
+    required this.models,
+    this.apiKey = '',
+    this.jsonMode = false,
+    this.reasoning = true,
+  });
   final String id, name, endpoint, apiKey;
   final List<String> models;
   final bool jsonMode, reasoning;
   AppSettings apply(AppSettings base) => base.copyWith(
-      aiEndpoint: endpoint, aiModels: models, aiModel: models.first);
+        aiEndpoint: endpoint,
+        aiModels: models,
+        aiModel: models.first,
+      );
   Map<String, dynamic> toJson() => {
         'id': id,
         'name': name,
@@ -26,7 +31,7 @@ class AiProviderProfile {
         'apiKey': apiKey,
         'models': models,
         'jsonMode': jsonMode,
-        'reasoning': reasoning
+        'reasoning': reasoning,
       };
   factory AiProviderProfile.fromJson(Map<String, dynamic> value) {
     final models = (value['models'] as List? ?? [])
@@ -35,13 +40,14 @@ class AiProviderProfile {
         .toSet()
         .toList();
     return AiProviderProfile(
-        id: value['id'] as String,
-        name: value['name'] as String,
-        endpoint: value['endpoint'] as String,
-        apiKey: value['apiKey'] as String? ?? '',
-        models: models.isEmpty ? [defaultAiModel] : models,
-        jsonMode: value['jsonMode'] == true,
-        reasoning: value['reasoning'] != false);
+      id: value['id'] as String,
+      name: value['name'] as String,
+      endpoint: value['endpoint'] as String,
+      apiKey: value['apiKey'] as String? ?? '',
+      models: models.isEmpty ? [defaultAiModel] : models,
+      jsonMode: value['jsonMode'] == true,
+      reasoning: value['reasoning'] != false,
+    );
   }
 }
 
@@ -52,24 +58,39 @@ class AiConversation {
   Map<String, dynamic> toJson() => {
         'summary': summary,
         'messages': messages
-            .map((m) => {
-                  'role': m.role.name,
-                  'content': m.content,
-                  'command': m.command
-                })
-            .toList()
+            .map(
+              (m) => {
+                'role': m.role.name,
+                'content': m.content,
+                'command': m.command,
+                if (m.steps.isNotEmpty)
+                  'steps': m.steps.map((step) => step.toJson()).toList(),
+              },
+            )
+            .toList(),
       };
   factory AiConversation.fromJson(Map<String, dynamic> json) => AiConversation(
-      summary: json['summary'] as String? ?? '',
-      messages: (json['messages'] as List? ?? [])
-          .whereType<Map>()
-          .map((m) => AiChatMessage(
-              role: m['role'] == 'assistant'
-                  ? AiChatRole.assistant
-                  : AiChatRole.user,
-              content: m['content'] as String? ?? '',
-              command: m['command'] as String?))
-          .toList());
+        summary: json['summary'] as String? ?? '',
+        messages: (json['messages'] as List? ?? [])
+            .whereType<Map>()
+            .map(
+              (m) => AiChatMessage(
+                role: m['role'] == 'assistant'
+                    ? AiChatRole.assistant
+                    : AiChatRole.user,
+                content: m['content'] as String? ?? '',
+                command: m['command'] as String?,
+                steps: (m['steps'] as List? ?? const [])
+                    .whereType<Map>()
+                    .map(
+                      (step) =>
+                          AiAgentStep.fromJson(Map<String, dynamic>.from(step)),
+                    )
+                    .toList(growable: false),
+              ),
+            )
+            .toList(),
+      );
 }
 
 /// Stores secrets and chat history through the same secure store as vault keys.
@@ -90,8 +111,10 @@ class AiWorkspace {
     final value = await read('profiles');
     if (value == null) return [];
     return (jsonDecode(value) as List)
-        .map((v) =>
-            AiProviderProfile.fromJson(Map<String, dynamic>.from(v as Map)))
+        .map(
+          (v) =>
+              AiProviderProfile.fromJson(Map<String, dynamic>.from(v as Map)),
+        )
         .toList();
   }
 
@@ -109,26 +132,34 @@ class AiWorkspace {
         final entries = raw == null
             ? <AiProviderProfile>[]
             : (jsonDecode(raw) as List)
-                .map((v) => AiProviderProfile.fromJson(
-                    Map<String, dynamic>.from(v as Map)))
+                .map(
+                  (v) => AiProviderProfile.fromJson(
+                    Map<String, dynamic>.from(v as Map),
+                  ),
+                )
                 .toList();
         var migrated = entries
-            .where((p) =>
-                p.id == 'legacy-mobile' ||
-                (p.endpoint == settings.aiEndpoint &&
-                    p.apiKey == apiKey &&
-                    p.models.contains(settings.aiModel)))
+            .where(
+              (p) =>
+                  p.id == 'legacy-mobile' ||
+                  (p.endpoint == settings.aiEndpoint &&
+                      p.apiKey == apiKey &&
+                      p.models.contains(settings.aiModel)),
+            )
             .firstOrNull;
         if (migrated == null) {
           migrated = AiProviderProfile(
-              id: 'legacy-mobile',
-              name: '原有配置',
-              endpoint: settings.aiEndpoint,
-              apiKey: apiKey,
-              models: {settings.aiModel, ...settings.aiModels}.toList());
+            id: 'legacy-mobile',
+            name: '原有配置',
+            endpoint: settings.aiEndpoint,
+            apiKey: apiKey,
+            models: {settings.aiModel, ...settings.aiModels}.toList(),
+          );
           entries.add(migrated);
           await write(
-              'profiles', jsonEncode(entries.map((p) => p.toJson()).toList()));
+            'profiles',
+            jsonEncode(entries.map((p) => p.toJson()).toList()),
+          );
         }
         if (await read('activeProfile') == null) {
           await write('activeProfile', migrated.id);
@@ -143,10 +174,12 @@ class AiWorkspace {
 
   Future<bool> riskAcknowledged() async {
     await _pending;
-    return await read('riskAcknowledged') == 'true';
+    // The old notice only covered suggested commands. Existing users must
+    // acknowledge the new SSH exec and command-output sharing boundary.
+    return await read('agentRiskAcknowledged.v2') == 'true';
   }
 
-  Future<void> acknowledgeRisk() => _save('riskAcknowledged', 'true');
+  Future<void> acknowledgeRisk() => _save('agentRiskAcknowledged.v2', 'true');
 
   Future<void> saveProfiles(List<AiProviderProfile> profiles) =>
       _save('profiles', jsonEncode(profiles.map((p) => p.toJson()).toList()));
@@ -178,8 +211,10 @@ class AiWorkspace {
       if (conversation != null && await read('remember.$hostId') == 'false') {
         return;
       }
-      await write('history.$hostId',
-          conversation == null ? null : jsonEncode(conversation.toJson()));
+      await write(
+        'history.$hostId',
+        conversation == null ? null : jsonEncode(conversation.toJson()),
+      );
     });
     _pending = next.catchError((Object _) {});
     return next;
@@ -197,22 +232,30 @@ class AiWorkspace {
 }
 
 /// Best-effort redaction, not a guarantee. The preview remains user-reviewable.
-String redactAiText(String text,
-    {Iterable<String> identities = const [], bool redactSecrets = true}) {
+String redactAiText(
+  String text, {
+  Iterable<String> identities = const [],
+  bool redactSecrets = true,
+}) {
   var result = text;
   if (redactSecrets) {
     result = result.replaceAll(
-        RegExp(
-            r'-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?-----END [^-]*PRIVATE KEY-----'),
-        '[PRIVATE KEY REDACTED]');
+      RegExp(
+        r'-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?-----END [^-]*PRIVATE KEY-----',
+      ),
+      '[PRIVATE KEY REDACTED]',
+    );
     result = result.replaceAllMapped(
-        RegExp(
-            r'(authorization\s*:\s*bearer\s+|(?:api[_-]?key|token|password|secret)\s*[=:]\s*)[^\s,;]+',
-            caseSensitive: false),
-        (m) => '${m[1]}[REDACTED]');
+      RegExp(
+        r'(authorization\s*:\s*bearer\s+|(?:api[_-]?key|token|password|secret)\s*[=:]\s*)[^\s,;]+',
+        caseSensitive: false,
+      ),
+      (m) => '${m[1]}[REDACTED]',
+    );
     result = result.replaceAll(
-        RegExp(r'\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9_]{16,})\b'),
-        '[TOKEN REDACTED]');
+      RegExp(r'\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9_]{16,})\b'),
+      '[TOKEN REDACTED]',
+    );
   }
   final sorted = identities.where((s) => s.isNotEmpty).toList()
     ..sort((a, b) => b.length.compareTo(a.length));

@@ -97,7 +97,7 @@ flutter build ios --release --no-codesign \
   --dart-define="GITHUB_OAUTH_CLIENT_ID=<your-client-id>"
 ```
 
-在 macOS 中把 `build/ios/iphoneos/Runner.app` 放入 `Payload/` 后压缩即可生成可重签 IPA。App Store 或 TestFlight 构建需要自己的 Bundle ID、Team、Provisioning Profile 和分发证书。
+发布用 IPA 应通过 `scripts/package_ios.py` 校验并打包 `build/ios/iphoneos/Runner.app`，保留包内的符号链接和 Unix 权限，并生成 `Netcatty-X.Y.Z-ios-arm64-unsigned.ipa`、`ios-build-manifest.json` 和 `IOS-SHA256SUMS.txt`。打包器核对真实设备 ARM64、主程序与 Live Activity 扩展的身份和版本、未签名状态及本仓库的 OAuth/更新地址。不要把普通目录压缩包或未经校验的恢复 Artifact 当作已验证的发布 IPA。安装及重签要求见 [iOS 侧载说明](ios-sideload.md)；App Store 或 TestFlight 构建需要自己的 Bundle ID、Team、Provisioning Profile 和分发证书。
 
 Windows 无法完成原生 iOS 编译；涉及 Swift、Info.plist 或 iOS Plugin 的修改必须以 macOS CI 结果为准，并尽量在真机验证文件共享、Keychain、PiP 与后台生命周期。
 
@@ -200,7 +200,9 @@ flutter test test/cloud_sync_service_test.dart test/netcatty_crypto_test.dart te
 
 Android 发布 APK 命名为 `Netcatty-X.Y.Z-android-arm64.apk`，构建不使用 Actions Run Number 覆盖版本。`versionName` 与基础 Build Number 取自经检查的 `pubspec.yaml`；在本分支使用的 `--split-per-abi --target-platform android-arm64` 构建中，Flutter 为 ARM64 添加 2000 偏移，因此最终 APK 的 `versionCode = 基础 Build Number + 2000`，例如 `+49` 对应 `2049`。上游同步准备脚本负责递增版本：上游语义版本更高则取上游版本，否则本地 patch 加一；基础 Build Number 为本地和上游较大值再加一。Artifact 的保留时间和名称以工作流为准。
 
-iOS 不参与这条 Android 自动发布链路；如需提供 IPA，应由维护者另行手动构建并核验对应源码、扩展及安装要求。不能将 Android 成功描述为 iOS 已验证。
+Android 发布成功后会调用 `.github/workflows/ios.yml`，为同一精确源码提交构建未签名 IPA，并把 iOS 资产补充到同一 Release。iOS 失败不会撤销 Android 发布；可手动触发 **Netcatty iOS**，填写已发布的 `vX.Y.Z` 标签来补包。工作流使用当前受信的校验和发布脚本构建历史标签，不移动标签、不覆盖不同摘要的同名资产，也不替换已有 Android 资产。修改过的 iOS 源码必须发布新版本，不能冒充原标签源码补包。
+
+iOS 构建在 macOS/Xcode 环境运行 `flutter build ios --release --no-codesign`，无需 Apple 签名 Secrets；用户下载后仍需用自己的签名方式侧载。源码身份、工程生成配置和包结构通过校验后才上传发布资产。Android 成功、iOS 构建成功及实体设备功能验证应分别记录，不能互相代替。
 
 ## 版本号
 
@@ -212,6 +214,7 @@ version: MAJOR.MINOR.PATCH+BUILD
 
 - `MAJOR.MINOR.PATCH` 映射 Android `versionName`、iOS `CFBundleShortVersionString`。
 - `BUILD` 是基础构建号，映射 iOS `CFBundleVersion`；本分支 ARM64 split APK 的实际 Android `versionCode` 为 `BUILD + 2000`。发布时基础构建号必须单调增加，并核验 APK 的实际值。
+- 应用内更新检查忽略 `+BUILD`，因此发布可供现有客户端发现的更新时，必须同时提高语义版本；检查范围包含本仓库已发布的预发布版本，不包含草稿。
 - 设置页底部通过 `package_info_plus` 读取构建信息，不要再硬编码一份版本字符串。
 
 修改版本后运行一次 `flutter pub get`，并检查 Android/iOS 构建输出与设置页。
@@ -223,9 +226,10 @@ version: MAJOR.MINOR.PATCH+BUILD
 3. 更新 README、开发文档和 Release Notes。
 4. 执行格式检查、`flutter analyze`、完整 `flutter test` 和本地 Android 构建。
 5. 使用检查与签名构建流水线验证同一候选提交；自动流程在全部检查通过后才确认 `main` 未变并快进更新。不要假定机器人 Push 会触发另一轮构建。
-6. 下载该候选对应 Run 的 `Netcatty-X.Y.Z-android-arm64.apk`，核对 Manifest、固定签名证书、版本号与摘要。iOS 或其他 ABI 如另行提供，分别记录其构建和验证状态。
-7. 创建对应 `vX.Y.Z` Tag，并以同名 GitHub Release 发布已核验的产物、更新说明和必要构建清单。GitHub 资产 Digest 与随附校验文件都应对应实际附件。
-8. 检查本仓库 [Releases](https://github.com/pandablin/Netcatty-mobile/releases)、README 徽章、安装包下载和 GitHub 显示的 Digest；核对来源提交、包名、签名和递增的 `versionCode`。预发布也应从完整 Releases 列表核验，不能只看 GitHub 的 `/releases/latest` 正式版入口。
+6. 下载该候选对应 Run 的 `Netcatty-X.Y.Z-android-arm64.apk`，核对 Manifest、固定签名证书、版本号与摘要；确认可沿用既有安装身份覆盖升级。
+7. 自动发布器为通过校验的源码创建对应 `vX.Y.Z` Tag 和同名 Release，上传 APK、更新说明和构建清单，再触发同一提交的 iOS 构建。维护者手动恢复发布时也必须保持标签源码和附件摘要一致；不同摘要的同名附件不能覆盖。
+8. 等待 iOS 工作流完成，核对同一 Release 中的 `Netcatty-X.Y.Z-ios-arm64-unsigned.ipa`、iOS 构建清单及校验和；失败时按已发布标签补包。分别记录 Android、iOS 和实体设备验证状态。
+9. 检查本仓库 [Releases](https://github.com/pandablin/Netcatty-mobile/releases)、README 徽章、安装包下载和 GitHub 显示的 Digest；核对来源提交、包名、签名和递增的 `versionCode`。预发布也应从完整 Releases 列表核验，不能只看 GitHub 的 `/releases/latest` 正式版入口。客户端更新入口应能发现新版本并打开本仓库对应版本下载页；仅上传 Artifact 不会进入更新检查。
 
 示例命令中的 Run ID 和版本必须替换为当前值：
 
@@ -236,7 +240,7 @@ git push origin vX.Y.Z
 gh release create vX.Y.Z <assets...> --repo pandablin/Netcatty-mobile --title "Netcatty Mobile X.Y.Z" --notes-file <notes.md>
 ```
 
-不要在 CI 未通过时提前移动 `latest` Tag，也不要上传来自不同提交或不同 CI Run 的 Android/iOS 包。
+不要在 CI 未通过时提前发布版本或移动已有标签。Android 和 iOS 可以来自各自的工作流 Run，但必须对应同一发布标签的精确源码提交，并各自保留校验清单。
 
 ### Beta / 预发布流程
 

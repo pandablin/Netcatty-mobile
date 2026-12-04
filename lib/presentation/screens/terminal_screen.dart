@@ -9,8 +9,10 @@ import 'package:xterm2/xterm.dart';
 
 import '../../application/session_controller.dart';
 import '../../application/home_navigation.dart';
+import '../../application/live_activity_controller.dart';
 import '../../application/settings_controller.dart';
 import '../../application/vault_controller.dart';
+import '../../infrastructure/ai/ai_agent.dart';
 import '../../infrastructure/ai/ai_service.dart';
 import '../widgets/ai_panel.dart';
 import '../widgets/ai_providers_page.dart';
@@ -558,6 +560,14 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
       final remember = await workspace.remembersHistory(session.host.id);
       final history = await workspace.conversation(session.host.id);
       if (!mounted) return;
+      // iOS only lets the Dynamic Island change while the app is leaving the
+      // foreground, so later Catty alerts are notifications; ask while the
+      // user is here (iOS asks only once).
+      if (settings.aiBackgroundAlerts) {
+        unawaited(ref
+            .read(liveActivityControllerProvider)
+            .requestNotificationPermission());
+      }
       await showModalBottomSheet<void>(
         context: context,
         useSafeArea: true,
@@ -597,6 +607,26 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
               final current = await repository.loadSettings();
               await ref.read(settingsControllerProvider.notifier).update(
                     current.copyWith(aiReasoningEffort: effort),
+                  );
+            },
+            // Catty's own commands use a separate exec channel on this
+            // session's SSH connection; Telnet has none (suggestions only).
+            commandRunner: session.sshClient == null
+                ? null
+                : SshAgentCommandRunner(() => session.sshClient),
+            onBackgroundAlert: (kind, title, body) {
+              if (!mounted) return;
+              ref.read(liveActivityControllerProvider).cattyStatus(CattyAlert(
+                    kind: kind,
+                    title: title,
+                    body: body,
+                    sessionId: session.id,
+                  ));
+            },
+            onApprovalModeChanged: (mode) async {
+              final current = await repository.loadSettings();
+              await ref.read(settingsControllerProvider.notifier).update(
+                    current.copyWith(aiApprovalMode: mode),
                   );
             },
             onCommand: (command, execute) async {
