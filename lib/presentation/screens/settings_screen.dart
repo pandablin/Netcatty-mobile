@@ -1353,7 +1353,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               title: const LText('检查更新失败'),
               subtitle: LText('${snapshot.error}\n点按重试'),
               isThreeLine: true,
-              trailing: const Icon(Icons.refresh),
+              trailing: IconButton(
+                tooltip: localized('查看下载页'),
+                icon: const Icon(Icons.open_in_new),
+                onPressed: () => _openLatestRelease(
+                  UpdateCheckService.latestReleasePage,
+                ),
+              ),
               onTap: _retryUpdateCheck,
             );
           }

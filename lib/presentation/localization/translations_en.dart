@@ -1,4 +1,6 @@
 const englishTranslations = <String, String>{
+  'GitHub 请求过于频繁，请稍后重试': 'GitHub requests are rate limited. Try again later',
+  '查看下载页': 'Open downloads',
   'GitHub 仓库中没有可用的 Release':
       'No usable release was found in the GitHub repository',
   '最新 Release': 'latest Release',
@@ -808,6 +810,10 @@ const englishTranslations = <String, String>{
 /// Ordered fragments cover dynamic values and infrastructure errors that are
 /// ultimately rendered by a localized text widget.
 const englishReplacements = <(String, String)>[
+  (
+    'GitHub 请求过于频繁，请稍后重试',
+    'GitHub requests are rate limited. Try again later',
+  ),
   ('无法读取网络连接', 'Unable to read network connections'),
   ('无法读取进程列表', 'Unable to read the process list'),
   (
