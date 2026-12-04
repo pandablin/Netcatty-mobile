@@ -274,7 +274,9 @@ class LiveActivityController {
         _disposed ||
         !_alertsOn ||
         !_background ||
-        !identical(_alert, alert)) return;
+        !identical(_alert, alert)) {
+      return;
+    }
     // Updates reach the island while leaving the app, or later while the
     // app runs for location; otherwise the alert goes out as a notification.
     final since = _backgroundAt == null

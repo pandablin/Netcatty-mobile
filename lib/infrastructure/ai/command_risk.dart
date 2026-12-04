@@ -211,7 +211,9 @@ bool _readOnlySegment(List<String> input) {
       // executable. Only inert locale settings are transparent wrappers.
       if (!RegExp(
         r'^(LANG|LANGUAGE|LC_[A-Z_]+)=[A-Za-z0-9_.@:-]+$',
-      ).hasMatch(first)) return false;
+      ).hasMatch(first)) {
+        return false;
+      }
       words = words.sublist(1);
     } else if (first == 'sudo' || first == 'doas') {
       words = words.sublist(1);
@@ -263,7 +265,9 @@ bool _readOnlySegment(List<String> input) {
   }
   if (words.isEmpty) return true;
   if (words.first.contains('/') &&
-      !RegExp(r'^/(usr/)?s?bin/[^/]+$').hasMatch(words.first)) return false;
+      !RegExp(r'^/(usr/)?s?bin/[^/]+$').hasMatch(words.first)) {
+    return false;
+  }
   final name = words.first.split('/').last;
   final args = words.sublist(1);
   bool has(Pattern pattern) => args.any((arg) => arg.contains(pattern));
