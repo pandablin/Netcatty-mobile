@@ -4,9 +4,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 
 import '../domain/models/host.dart';
+import '../infrastructure/ssh/host_auth_resolver.dart';
 import '../infrastructure/ssh/ssh_service.dart';
 import '../infrastructure/ssh/server_monitor_service.dart';
 import '../infrastructure/ssh/shell_command_capture.dart';
+import '../infrastructure/ssh/terminal_session_reset.dart';
 import 'vault_controller.dart';
 
 enum PendingConnectionPhase { connecting, failed }
@@ -133,12 +135,19 @@ class SessionController extends StateNotifier<SessionState> {
     HostKeyVerifier verifyHostKey, {
     KeyboardInteractiveHandler? keyboardInteractive,
     KeyPassphraseHandler? requestPassphrase,
+    String? sessionId,
+    bool selectPending = true,
+    bool activateOnConnect = true,
   }) async {
-    final sessionId = const Uuid().v4();
-    final pending = PendingTerminalConnection(id: sessionId, host: host);
+    final resolvedSessionId = sessionId ?? const Uuid().v4();
+    final pending = PendingTerminalConnection(
+      id: resolvedSessionId,
+      host: host,
+    );
     state = state.copyWith(
       pendingConnections: [...state.pendingConnections, pending],
-      activePendingId: sessionId,
+      activePendingId:
+          selectPending ? resolvedSessionId : state.activePendingId,
       error: null,
     );
     try {
@@ -150,26 +159,30 @@ class SessionController extends StateNotifier<SessionState> {
               orElse: () => host,
             );
       final session = await service.connect(
-        sessionId: sessionId,
+        sessionId: resolvedSessionId,
         host: connectionHost,
         hosts: vault.hosts,
         keys: vault.keys,
         proxyProfiles: vault.proxyProfiles,
+        identities: vaultIdentitiesOf(vault),
+        groupConfigs: vaultGroupConfigsOf(vault),
         verifyHostKey: verifyHostKey,
         keyboardInteractive: keyboardInteractive,
         requestPassphrase: requestPassphrase,
       );
-      if (_cancelledConnectionIds.remove(sessionId)) {
+      if (_cancelledConnectionIds.remove(resolvedSessionId)) {
         await session.close();
         return;
       }
       final sessions = [...state.sessions, session];
-      final wasSelected = state.activePendingId == sessionId;
+      final wasSelected = state.activePendingId == resolvedSessionId;
       state = state.copyWith(
         sessions: sessions,
-        activeIndex: wasSelected ? sessions.length - 1 : state.activeIndex,
+        activeIndex: (wasSelected || activateOnConnect)
+            ? sessions.length - 1
+            : state.activeIndex,
         pendingConnections: state.pendingConnections
-            .where((value) => value.id != sessionId)
+            .where((value) => value.id != resolvedSessionId)
             .toList(growable: false),
         activePendingId: wasSelected ? null : state.activePendingId,
         error: null,
@@ -183,14 +196,15 @@ class SessionController extends StateNotifier<SessionState> {
         unawaited(_detectSystem(session, connectionHost));
       }
     } catch (error) {
-      if (_cancelledConnectionIds.remove(sessionId) ||
+      if (_cancelledConnectionIds.remove(resolvedSessionId) ||
           error is ConnectionCancelledException) {
         state = state.copyWith(
           pendingConnections: state.pendingConnections
-              .where((value) => value.id != sessionId)
+              .where((value) => value.id != resolvedSessionId)
               .toList(growable: false),
-          activePendingId:
-              state.activePendingId == sessionId ? null : state.activePendingId,
+          activePendingId: state.activePendingId == resolvedSessionId
+              ? null
+              : state.activePendingId,
           error: null,
         );
         return;
@@ -198,7 +212,7 @@ class SessionController extends StateNotifier<SessionState> {
       state = state.copyWith(
         pendingConnections: state.pendingConnections
             .map(
-              (value) => value.id == sessionId
+              (value) => value.id == resolvedSessionId
                   ? value.copyWith(
                       phase: PendingConnectionPhase.failed,
                       error: error,
@@ -210,6 +224,29 @@ class SessionController extends StateNotifier<SessionState> {
       );
       rethrow;
     }
+  }
+
+  /// Opens an independent second session to [source]'s server for split-screen
+  /// use without stealing focus from the primary pane while connecting.
+  String openSplitSession(ActiveTerminalSession source) {
+    final sessionId = const Uuid().v4();
+    final hostData = Map<String, dynamic>.from(source.host.data);
+    if (hostData['_ephemeralTerminal'] == true) {
+      hostData.remove('_ephemeralTerminal');
+      hostData.remove('startupCommand');
+    }
+    final targetHost = HostProfile(hostData);
+    unawaited(
+      connect(
+        targetHost,
+        source.verifyHostKey,
+        keyboardInteractive: source.keyboardInteractive,
+        sessionId: sessionId,
+        selectPending: false,
+        activateOnConnect: false,
+      ).catchError((_) {}),
+    );
+    return sessionId;
   }
 
   Future<void> openManagedTerminal(
@@ -246,6 +283,9 @@ class SessionController extends StateNotifier<SessionState> {
         if (index < 0) continue;
         try {
           final vault = await vaultController.ready();
+          // The program on the dropped connection (zellij, vim…) left its
+          // modes on; the new shell would receive mouse reports as text.
+          resetTerminalForNewSession(old.terminal);
           old.terminal.write('\r\n\x1b[33m正在恢复连接…\x1b[0m\r\n');
           final replacement = await service.connect(
             sessionId: old.id,
@@ -253,6 +293,8 @@ class SessionController extends StateNotifier<SessionState> {
             hosts: vault.hosts,
             keys: vault.keys,
             proxyProfiles: vault.proxyProfiles,
+            identities: vaultIdentitiesOf(vault),
+            groupConfigs: vaultGroupConfigsOf(vault),
             verifyHostKey: old.verifyHostKey,
             keyboardInteractive: old.keyboardInteractive,
             terminal: old.terminal,

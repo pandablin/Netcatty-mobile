@@ -14,7 +14,7 @@ import 'package:netcatty_mobile/infrastructure/ssh/file_selection.dart';
 import 'package:netcatty_mobile/infrastructure/ssh/zip_selection.dart';
 import 'package:netcatty_mobile/infrastructure/ssh/ssh_service.dart';
 import 'package:netcatty_mobile/infrastructure/ssh/terminal_picture_in_picture_service.dart';
-import 'package:netcatty_mobile/presentation/home_shell.dart';
+import 'package:netcatty_mobile/application/home_navigation.dart';
 import 'package:netcatty_mobile/presentation/screens/sftp_screen.dart';
 import 'package:netcatty_mobile/presentation/widgets/terminal_special_keys.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -266,16 +266,28 @@ void main() {
 
     expect(settings.terminalQuickKeys, defaultTerminalQuickKeys);
     expect(settings.terminalQuickKeys, containsAll(['alt', 'ctrl', 'shift']));
-    expect(settings.terminalQuickKeys, containsAll(['ctrlC', 'pipe', 'paste']));
+    expect(settings.terminalQuickKeys, containsAll(['home', 'end', 'paste']));
   });
 
-  test('1.8.1 Home/End defaults migrate to the Ctrl+C layout', () {
+  test('the Ctrl+C default of the wxte fork is kept as a custom order', () {
+    final forkDefault = [
+      'escape',
+      'alt',
+      'ctrlC',
+      'arrowUp',
+      'pipe',
+      'paste',
+      'tab',
+      'ctrl',
+      'arrowLeft',
+      'arrowDown',
+      'arrowRight',
+      'shift',
+    ];
     final settings = AppSettings.fromJson({
-      'terminalQuickKeys': homeEndDefaultTerminalQuickKeys,
+      'terminalQuickKeys': forkDefault,
     });
-    expect(settings.terminalQuickKeys, defaultTerminalQuickKeys);
-    expect(settings.terminalQuickKeys, isNot(contains('home')));
-    expect(settings.terminalQuickKeys, contains('ctrlC'));
+    expect(settings.terminalQuickKeys, forkDefault);
   });
 
   test('previous mobile defaults migrate to the screenshot ordering', () {
@@ -287,9 +299,9 @@ void main() {
     expect(settings.terminalQuickKeys, [
       'escape',
       'alt',
-      'ctrlC',
+      'home',
       'arrowUp',
-      'pipe',
+      'end',
       'paste',
       'tab',
       'ctrl',
@@ -459,6 +471,71 @@ void main() {
     },
   );
 
+  testWidgets(
+    'SFTP pane toggle slides the left pane edge nonlinearly between dual and single mode',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final repository = await VaultRepository.open();
+      final settingsController = _SeededSettingsController(
+        repository,
+        const AppSettings(),
+      );
+      final localService = _MemoryMountableTransferService('local');
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            vaultRepositoryProvider.overrideWithValue(repository),
+            settingsControllerProvider.overrideWith(
+              (ref) => settingsController,
+            ),
+          ],
+          child: MaterialApp(
+            home: Scaffold(
+              body: SftpScreen(localService: Future.value(localService)),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final dualWidth =
+          tester.getSize(find.byKey(const ValueKey('sftp-left-pane'))).width;
+      expect(dualWidth, closeTo(399.5, 1.0));
+
+      await tester.tap(find.byKey(const ValueKey('sftp-pane-mode-toggle')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 120));
+
+      final midToSingle =
+          tester.getSize(find.byKey(const ValueKey('sftp-left-pane'))).width;
+      expect(midToSingle, greaterThan(dualWidth + (800.0 - dualWidth) * 0.5));
+      expect(midToSingle, lessThan(800.0));
+
+      await tester.pumpAndSettle();
+      expect(
+        tester.getSize(find.byKey(const ValueKey('sftp-left-pane'))).width,
+        closeTo(800.0, 0.5),
+      );
+
+      await tester.tap(find.byKey(const ValueKey('sftp-pane-mode-toggle')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 120));
+
+      final midToDual =
+          tester.getSize(find.byKey(const ValueKey('sftp-left-pane'))).width;
+      expect(midToDual, lessThan(800.0));
+      expect(midToDual, greaterThan(dualWidth));
+
+      await tester.pumpAndSettle();
+      expect(
+        tester.getSize(find.byKey(const ValueKey('sftp-left-pane'))).width,
+        closeTo(dualWidth, 0.5),
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('quick key region keeps exactly six adaptive columns',
       (tester) async {
     await tester.pumpWidget(
@@ -491,7 +568,7 @@ void main() {
       ),
     );
 
-    final firstRow = ['Esc', 'Alt', 'Ctrl+C', '↑', '|'];
+    final firstRow = ['Esc', 'Alt', 'Home', '↑', 'End'];
     final firstRowY = [
       for (final label in firstRow) tester.getCenter(find.text(label)).dy,
       tester.getCenter(find.byTooltip('粘贴')).dy,
@@ -513,7 +590,7 @@ void main() {
       matching: find.byType(TextButton),
     );
     final homeButton = find.ancestor(
-      of: find.text('Ctrl+C'),
+      of: find.text('Home'),
       matching: find.byType(TextButton),
     );
     expect(

@@ -118,7 +118,11 @@ class S3SyncClient {
       limitFor: (_) => maxResponseBytes,
     );
     try {
-      return http.Response.fromStream(await insecureClient.send(request));
+      // Drain the body before the finally block closes the client: a forced
+      // close cuts off a response that is still streaming.
+      final streamed = await insecureClient.send(request);
+      final response = await http.Response.fromStream(streamed);
+      return response;
     } finally {
       insecureClient.close();
     }

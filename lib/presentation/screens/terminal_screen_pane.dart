@@ -3,12 +3,14 @@ part of 'terminal_screen.dart';
 class _ConnectionStatusPane extends StatelessWidget {
   const _ConnectionStatusPane({
     required this.pending,
+    this.compact = false,
     this.onReturn,
     this.onClose,
     this.onCancel,
   });
 
   final PendingTerminalConnection pending;
+  final bool compact;
   final VoidCallback? onReturn;
   final VoidCallback? onClose;
   final VoidCallback? onCancel;
@@ -21,25 +23,43 @@ class _ConnectionStatusPane extends StatelessWidget {
       color: scheme.surface,
       child: Center(
         child: SingleChildScrollView(
-          padding: const EdgeInsets.all(24),
+          padding: EdgeInsets.all(compact ? 8 : 24),
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 460),
             child: Card(
               key: const ValueKey('terminal-connection-status-dialog'),
-              elevation: 12,
+              elevation: compact ? 6 : 12,
               margin: EdgeInsets.zero,
               child: Padding(
-                padding: const EdgeInsets.all(20),
+                padding: EdgeInsets.all(compact ? 12 : 20),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    HostSystemIcon(host: pending.host, size: 50),
-                    const SizedBox(height: 12),
-                    LText(
-                      pending.host.label,
-                      textAlign: TextAlign.center,
-                      style: Theme.of(context).textTheme.titleLarge,
-                    ),
+                    if (compact)
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          HostSystemIcon(host: pending.host, size: 24),
+                          const SizedBox(width: 8),
+                          Flexible(
+                            child: LText(
+                              pending.host.label,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context).textTheme.titleMedium,
+                            ),
+                          ),
+                        ],
+                      )
+                    else ...[
+                      HostSystemIcon(host: pending.host, size: 50),
+                      const SizedBox(height: 12),
+                      LText(
+                        pending.host.label,
+                        textAlign: TextAlign.center,
+                        style: Theme.of(context).textTheme.titleLarge,
+                      ),
+                    ],
                     const SizedBox(height: 4),
                     LText(
                       '${pending.host.protocol.name.toUpperCase()}  '
@@ -50,28 +70,31 @@ class _ConnectionStatusPane extends StatelessWidget {
                             color: scheme.onSurfaceVariant,
                           ),
                     ),
-                    const SizedBox(height: 20),
+                    SizedBox(height: compact ? 10 : 20),
                     if (failed)
                       Icon(
                         Icons.error_outline,
-                        size: 38,
+                        size: compact ? 28 : 38,
                         color: scheme.error,
                       )
                     else ...[
                       const LinearProgressIndicator(),
-                      const SizedBox(height: 18),
+                      SizedBox(height: compact ? 10 : 18),
                     ],
                     LText(
                       failed ? '安全连接建立失败' : '正在建立安全连接…',
-                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                            color: failed ? scheme.error : null,
-                          ),
+                      style: (compact
+                              ? Theme.of(context).textTheme.titleSmall
+                              : Theme.of(context).textTheme.titleMedium)
+                          ?.copyWith(
+                        color: failed ? scheme.error : null,
+                      ),
                     ),
                     if (failed) ...[
-                      const SizedBox(height: 8),
+                      SizedBox(height: compact ? 4 : 8),
                       LText(
                         '${pending.error ?? '未知错误'}',
-                        maxLines: 5,
+                        maxLines: compact ? 3 : 5,
                         overflow: TextOverflow.ellipsis,
                         textAlign: TextAlign.center,
                         style: Theme.of(context).textTheme.bodySmall?.copyWith(
@@ -82,7 +105,7 @@ class _ConnectionStatusPane extends StatelessWidget {
                     if (onReturn != null ||
                         onClose != null ||
                         onCancel != null) ...[
-                      const SizedBox(height: 18),
+                      SizedBox(height: compact ? 10 : 18),
                       Wrap(
                         alignment: WrapAlignment.center,
                         spacing: 8,
@@ -210,7 +233,10 @@ class _TerminalPane extends StatefulWidget {
     required this.transparentBackground,
     this.tapToKeyboard = true,
     this.imeSuggestions = false,
+    this.autoResize = true,
     this.keyboard,
+    this.onActivate,
+    this.hasTopRightOverlay = false,
   });
   final ActiveTerminalSession session;
   final double fontSize;
@@ -224,8 +250,18 @@ class _TerminalPane extends StatefulWidget {
   /// Experimental keyboard-suggestion mode (setting).
   final bool imeSuggestions;
 
+  /// Whether resizing this pane sends PTY resize dimensions to the session.
+  final bool autoResize;
+
   /// Set only on the pane that receives toolbar keyboard requests.
   final _TerminalKeyboardBridge? keyboard;
+
+  /// Called when the user interacts with or focuses this pane.
+  final VoidCallback? onActivate;
+
+  /// Whether a top-right overlay (such as the split-pane server selector)
+  /// occupies the top-right corner.
+  final bool hasTopRightOverlay;
 
   @override
   State<_TerminalPane> createState() => _TerminalPaneState();
@@ -272,9 +308,12 @@ class _TerminalPaneState extends State<_TerminalPane> {
       widget.keyboard
           ?.attach(this, _showKeyboard, focused: _focusNode.hasFocus);
     }
-    if (oldWidget.session.terminal != widget.session.terminal) {
+    if (oldWidget.session.id != widget.session.id ||
+        oldWidget.session.terminal != widget.session.terminal) {
       oldWidget.session.terminal.removeListener(_onTerminalChanged);
       widget.session.terminal.addListener(_onTerminalChanged);
+      _alternateScreen = widget.session.terminal.isUsingAltBuffer;
+      _controller.clearSelection();
     }
     if (!oldWidget.pictureInPicture && widget.pictureInPicture) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _sendPipUpdate());
@@ -298,7 +337,12 @@ class _TerminalPaneState extends State<_TerminalPane> {
     super.dispose();
   }
 
-  void _onFocusChanged() => widget.keyboard?.report(this, _focusNode.hasFocus);
+  void _onFocusChanged() {
+    widget.keyboard?.report(this, _focusNode.hasFocus);
+    if (_focusNode.hasFocus) {
+      widget.onActivate?.call();
+    }
+  }
 
   bool get _scrolledToBottom {
     if (!_scrollController.hasClients) return true;
@@ -433,12 +477,12 @@ class _TerminalPaneState extends State<_TerminalPane> {
               if (!widget.pictureInPicture &&
                   (selection != null || _alternateScreen))
                 Positioned(
-                  top: 10,
+                  top: widget.hasTopRightOverlay ? 46 : 10,
                   right: 10,
                   child: FilledButton.tonalIcon(
                     key: const ValueKey('copy-terminal-selection'),
                     onPressed: _alternateScreen
-                        ? () => _showCopySnapshot()
+                        ? () => _showCopySnapshot(atCursor: true)
                         : _copySelection,
                     icon: const Icon(Icons.copy_outlined, size: 18),
                     label: const LText('复制'),
@@ -453,6 +497,7 @@ class _TerminalPaneState extends State<_TerminalPane> {
 
   Widget _terminalContent(TerminalTheme theme) => Listener(
         onPointerDown: (event) {
+          widget.onActivate?.call();
           _gateKeyboardForTap();
           final mouse = event.kind == PointerDeviceKind.mouse;
           // Switching input devices changes policy; repeated finger gestures do not.
@@ -469,8 +514,11 @@ class _TerminalPaneState extends State<_TerminalPane> {
               event.kind == PointerDeviceKind.touch) {
             _copyHoldOrigin = event.position;
             // Extract text only after the hold is recognized, never on a swipe.
-            _copyHoldTimer =
-                Timer(const Duration(milliseconds: 550), _showCopySnapshot);
+            final pressed = event.position;
+            _copyHoldTimer = Timer(
+              const Duration(milliseconds: 550),
+              () => _showCopySnapshot(at: pressed),
+            );
           }
         },
         onPointerMove: (event) {
@@ -486,6 +534,7 @@ class _TerminalPaneState extends State<_TerminalPane> {
           child: _SettledHeight(
             child: TerminalView(
               widget.session.terminal,
+              autoResize: widget.autoResize,
               simulateScroll: false,
               key: _terminalViewKey,
               controller: _controller,
@@ -501,6 +550,8 @@ class _TerminalPaneState extends State<_TerminalPane> {
                       ? TextInputType.text
                       : TextInputType.emailAddress,
               keepImeContext: widget.imeSuggestions && !widget.secureKeyboard,
+              // zellij tabs and panes react to taps when mouse mode is on.
+              touchTapsAsClicks: !widget.pictureInPicture,
               deleteDetection: true,
               focusNode: _focusNode,
               autofocus: !widget.pictureInPicture && widget.tapToKeyboard,
@@ -512,17 +563,32 @@ class _TerminalPaneState extends State<_TerminalPane> {
         ),
       );
 
-  Future<void> _showCopySnapshot() async {
+  /// Opens the copy sheet for a full-screen app. When the screen is split
+  /// into framed panes (zellij), the sheet starts with the pane under [at]
+  /// (a long press) or under the cursor ([atCursor], the copy button, which in
+  /// zellij is the focused pane), without its frame.
+  Future<void> _showCopySnapshot({Offset? at, bool atCursor = false}) async {
     if (!mounted || _copySnapshotOpen) return;
     _copyHoldTimer?.cancel();
     _copySnapshotOpen = true;
-    final text = widget.session.terminal.buffer.getText();
+    final buffer = widget.session.terminal.buffer;
+    final text = buffer.getText();
+    CellOffset? point;
+    if (at != null) {
+      final render = _terminalViewKey.currentState?.renderTerminal;
+      if (render != null && render.attached && render.hasSize) {
+        point = render.getCellOffset(render.globalToLocal(at));
+      }
+    } else if (atCursor) {
+      point = CellOffset(buffer.cursorX, buffer.absoluteCursorY);
+    }
+    final pane = point == null ? null : paneTextAt(buffer, point);
     try {
-      await showModalBottomSheet<void>(
+      await showAppleBottomSheet<void>(
         context: context,
         isScrollControlled: true,
         useSafeArea: true,
-        builder: (_) => _TerminalCopySheet(text: text),
+        builder: (_) => _TerminalCopySheet(text: text, paneText: pane),
       );
     } finally {
       _copySnapshotOpen = false;
@@ -615,7 +681,10 @@ class _TerminalPaneState extends State<_TerminalPane> {
   Future<void> _copySelection() async {
     final selection = _controller.selectionFor(widget.session.terminal.buffer);
     if (selection == null) return;
-    final text = widget.session.terminal.buffer.getText(selection);
+    final buffer = widget.session.terminal.buffer;
+    // Leave out zellij / tmux pane frames drawn around the selected text.
+    final text =
+        paneAwareSelectionText(buffer, selection) ?? buffer.getText(selection);
     if (text.isEmpty) return;
     await Clipboard.setData(ClipboardData(text: text));
     _controller.clearSelection();
@@ -630,14 +699,28 @@ class _TerminalPaneState extends State<_TerminalPane> {
 }
 
 class _TerminalCopySheet extends StatefulWidget {
-  const _TerminalCopySheet({required this.text});
+  const _TerminalCopySheet({required this.text, this.paneText});
   final String text;
+
+  /// The pressed pane without its frame; when set, the sheet shows it first
+  /// and offers the whole screen as a toggle.
+  final String? paneText;
   @override
   State<_TerminalCopySheet> createState() => _TerminalCopySheetState();
 }
 
 class _TerminalCopySheetState extends State<_TerminalCopySheet> {
-  late final _text = TextEditingController(text: widget.text);
+  late bool _wholeScreen = widget.paneText == null;
+  late final _text =
+      TextEditingController(text: widget.paneText ?? widget.text);
+
+  void _toggleWholeScreen() {
+    setState(() => _wholeScreen = !_wholeScreen);
+    _text.value = TextEditingValue(
+      text: _wholeScreen ? widget.text : widget.paneText!,
+    );
+  }
+
   @override
   void dispose() {
     _text.dispose();
@@ -651,6 +734,12 @@ class _TerminalCopySheetState extends State<_TerminalCopySheet> {
           Row(children: [
             const SizedBox(width: 16),
             const Expanded(child: LText('选择并复制')),
+            if (widget.paneText != null)
+              TextButton(
+                key: const ValueKey('copy-terminal-whole-screen'),
+                onPressed: _toggleWholeScreen,
+                child: LText(_wholeScreen ? '当前窗格' : '整屏'),
+              ),
             ValueListenableBuilder<TextEditingValue>(
               valueListenable: _text,
               builder: (_, value, child) => TextButton(
@@ -823,6 +912,116 @@ class _SettledHeightState extends State<_SettledHeight> {
           ),
         );
       },
+    );
+  }
+}
+
+class _SplitPaneServerPill extends StatelessWidget {
+  const _SplitPaneServerPill({
+    required this.paneIndex,
+    required this.currentSession,
+    required this.sessions,
+    required this.sessionLabels,
+    required this.focused,
+    required this.onSelected,
+  });
+
+  final int paneIndex;
+  final ActiveTerminalSession currentSession;
+  final List<ActiveTerminalSession> sessions;
+  final Map<String, String> sessionLabels;
+  final bool focused;
+  final ValueChanged<ActiveTerminalSession> onSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final dark = theme.brightness == Brightness.dark;
+    final currentLabel =
+        sessionLabels[currentSession.id] ?? currentSession.host.label;
+    return ApplePopupMenuButton<String>(
+      key: ValueKey('split-pane-$paneIndex-server-selector'),
+      placement: prism.PopupPlacement.overAnchorEnd,
+      minWidth: 184,
+      maxWidth: 260,
+      tooltip: localized('选择终端服务器'),
+      itemBuilder: (_) => [
+        for (final session in sessions)
+          AppleMenuEntry<String>(
+            key: ValueKey('split-pane-$paneIndex-server-${session.id}'),
+            value: session.id,
+            label: sessionLabels[session.id] ?? session.host.label,
+            subtitle: '${session.host.username}@${session.host.hostname}',
+            icon: session.connected
+                ? Icons.terminal_rounded
+                : Icons.error_outline,
+            checked: session.id == currentSession.id,
+          ),
+      ],
+      onSelected: (selectedId) {
+        for (final session in sessions) {
+          if (session.id == selectedId) {
+            onSelected(session);
+            break;
+          }
+        }
+      },
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        decoration: ShapeDecoration(
+          color: scheme.surfaceContainerHighest.withValues(
+            alpha: dark ? 0.84 : 0.92,
+          ),
+          shape: StadiumBorder(
+            side: BorderSide(
+              color: focused
+                  ? scheme.primary.withValues(alpha: 0.72)
+                  : scheme.outlineVariant.withValues(alpha: dark ? 0.6 : 0.75),
+              width: focused ? 1.1 : 0.7,
+            ),
+          ),
+          shadows: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: dark ? 0.35 : 0.12),
+              blurRadius: 8,
+              offset: const Offset(0, 2),
+            ),
+          ],
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              currentSession.connected ? Icons.circle : Icons.error_outline,
+              size: currentSession.connected ? 7 : 13,
+              color: currentSession.connected
+                  ? Colors.greenAccent
+                  : Colors.orangeAccent,
+            ),
+            const SizedBox(width: 6),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 118),
+              child: Text(
+                currentLabel,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w500,
+                  color: scheme.onSurface,
+                ),
+              ),
+            ),
+            const SizedBox(width: 4),
+            Icon(
+              Icons.unfold_more_rounded,
+              size: 14,
+              color: scheme.onSurfaceVariant,
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

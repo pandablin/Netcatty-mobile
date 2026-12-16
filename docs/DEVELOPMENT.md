@@ -4,9 +4,9 @@
 
 | 工具 | 建议版本 | 用途 |
 | --- | --- | --- |
-| Flutter | 3.44.4 | 与 GitHub Actions 保持一致 |
+| Flutter | 3.50.2 | 与当前 GitHub Actions 保持一致。旧版 iOS 标签仍使用 3.44.4 |
 | Dart | Flutter 自带版本 | 格式化、分析、测试 |
-| JDK | 17 | Android Gradle 构建 |
+| JDK | 21 | Android Gradle 构建 |
 | Android SDK | Flutter 当前稳定版支持的 SDK | APK/AAB 与真机调试 |
 | Xcode | 16+ | iOS 构建，仅 macOS |
 | CocoaPods | 当前稳定版 | iOS Plugin 依赖 |
