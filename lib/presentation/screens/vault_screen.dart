@@ -526,7 +526,6 @@ class _VaultScreenState extends ConsumerState<VaultScreen> {
       host,
       identities: vaultIdentitiesOf(vault),
       groupConfigs: vaultGroupConfigsOf(vault),
-      proxyProfiles: vault.proxyProfiles,
       keys: vault.keys,
     );
     final key = vault.keys.cast<SshKeyProfile?>().firstWhere(

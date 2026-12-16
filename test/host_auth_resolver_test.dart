@@ -28,6 +28,7 @@ void main() {
         'username': 'root',
         'authMethod': 'password',
         'identityId': 'ident-key',
+        'password': 'unused-host-password',
       });
       final keys = [
         SshKeyProfile({
@@ -51,6 +52,8 @@ void main() {
       expect(resolved.identityFileId, 'key-1');
       expect(resolved.allowKeyAuth, isTrue);
       expect(resolved.allowPasswordAuth, isFalse);
+      expect(resolved.password, isNull);
+      expect(resolved.effectiveHost.password, isNull);
 
       final pairs = await loadHostIdentities(resolved.effectiveHost, keys);
       expect(pairs, hasLength(1));
@@ -100,6 +103,14 @@ void main() {
           'path': 'prod/web',
           'proxyProfileId': 'proxy-1',
         },
+        <String, dynamic>{
+          'path': 'prod/web/subgroup',
+          'proxyConfig': {
+            'host': 'proxy.example.test',
+            'port': 1080,
+            'password': 'unused-group-proxy-password',
+          },
+        },
       ];
       final identities = [
         <String, dynamic>{
@@ -109,22 +120,30 @@ void main() {
           'keyId': 'key-prod',
         },
       ];
-      final proxies = [
-        ProxyProfile({'id': 'proxy-1', 'label': 'Corp SOCKS'}),
-      ];
-
       final resolved = resolveHostAuth(
         host,
         identities: identities,
         groupConfigs: groupConfigs,
-        proxyProfiles: proxies,
       );
       expect(resolved.username, 'webadmin');
       expect(resolved.identityFileId, 'key-prod');
       expect(resolved.allowKeyAuth, isTrue);
       expect(resolved.effectiveHost.port, 2222);
-      expect(resolved.effectiveHost.startupCommand, 'cd /srv');
+      expect(resolved.effectiveHost.startupCommand, isNull);
       expect(resolved.effectiveHost.proxyProfileId, 'proxy-1');
+      final subgroupHost = HostProfile({
+        ...host.data,
+        'group': 'prod/web/subgroup',
+        'startupCommand': 'pwd',
+      });
+      final subgroup = resolveHostAuth(
+        subgroupHost,
+        identities: identities,
+        groupConfigs: groupConfigs,
+      ).effectiveHost;
+      expect(subgroup.proxyConfig, isNull);
+      expect(subgroup.proxyProfileId, 'proxy-1');
+      expect(subgroup.startupCommand, 'pwd');
     });
 
     test('empty host identityId opts out of group identity inheritance', () {
@@ -593,13 +612,25 @@ void main() {
               'path': 'prod/db',
               'password': 'group-secret',
               'telnetPassword': 'telnet-secret',
+              'proxyConfig': {
+                'host': 'proxy.example.test',
+                'port': 1080,
+                'password': 'group-proxy-secret',
+              },
             },
           ],
         },
       );
 
-      await repo.saveVault(vault, remote: true);
+      // Older builds stored these extra-field credentials in the vault JSON.
+      // A metadata-only edit must migrate them before removing that copy.
       final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+        'netcatty_mobile_vault_v1',
+        jsonEncode(vault.toJson()),
+      );
+      final upgrading = await VaultRepository.open();
+      await upgrading.saveVaultMetadata(upgrading.loadVaultPreview()!);
       final rawJson =
           jsonDecode(prefs.getString('netcatty_mobile_vault_v1')!) as Map;
       final extrasRaw = rawJson;
@@ -615,6 +646,10 @@ void main() {
         (extrasRaw['groupConfigs'] as List).single['telnetPassword'],
         isNull,
       );
+      expect(
+        (extrasRaw['groupConfigs'] as List).single['proxyConfig']['password'],
+        isNull,
+      );
       expect(storedSecrets['identity.id-1.password'], 'ident-secret');
 
       // Re-open repository to verify cold load restores secrets from storage.
@@ -625,6 +660,14 @@ void main() {
       expect(loadedIdentities.single['password'], 'ident-secret');
       expect(loadedGroups.single['password'], 'group-secret');
       expect(loadedGroups.single['telnetPassword'], 'telnet-secret');
+      expect(
+        loadedGroups.single['proxyConfig']['password'],
+        'group-proxy-secret',
+      );
+
+      await repo.saveVault(loaded, remote: true);
+      final sanitized = prefs.getString('netcatty_mobile_vault_v1')!;
+      expect(sanitized, isNot(contains('group-proxy-secret')));
     });
   });
 }

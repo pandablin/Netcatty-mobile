@@ -31,10 +31,7 @@ const _inheritableKeys = <String>[
   'deviceType',
   'agentForwarding',
   'proxyProfileId',
-  'proxyConfig',
   'hostChain',
-  'startupCommand',
-  'startupCommandRunMode',
   'legacyAlgorithms',
   'skipEcdsaHostKey',
   'algorithms',
@@ -133,21 +130,11 @@ bool _hasManualGroupSshCredentials(Map<String, dynamic> config) =>
 bool _hasManualGroupTelnetCredentials(Map<String, dynamic> config) =>
     config['telnetUsername'] != null || config['telnetPassword'] != null;
 
-bool _hasUsableProxyProfileId(
-  String? proxyProfileId,
-  Set<String>? validProxyProfileIds,
-) {
-  if (proxyProfileId == null || proxyProfileId.isEmpty) return false;
-  return validProxyProfileIds == null ||
-      validProxyProfileIds.contains(proxyProfileId);
-}
-
 /// Resolves merged group defaults by walking the ancestor chain `A` -> `A/B`.
 Map<String, dynamic> resolveGroupDefaults(
   String groupPath,
-  List<Map<String, dynamic>> groupConfigs, {
-  Set<String>? validProxyProfileIds,
-}) {
+  List<Map<String, dynamic>> groupConfigs,
+) {
   final configMap = <String, Map<String, dynamic>>{};
   for (final raw in groupConfigs) {
     final path = raw['path']?.toString();
@@ -204,11 +191,12 @@ Map<String, dynamic> resolveGroupDefaults(
     for (final entry in config.entries) {
       final key = entry.key;
       final value = entry.value;
-      if (key == 'proxyProfileId' &&
-          value is String &&
-          validProxyProfileIds != null &&
-          !validProxyProfileIds.contains(value)) {
-        merged.remove('proxyConfig');
+      // Group records imported from the desktop can reference a stored proxy.
+      // Inline proxy credentials and commands require explicit host configuration.
+      if (key == 'proxyConfig' ||
+          key == 'startupCommand' ||
+          key == 'startupCommandRunMode') {
+        continue;
       }
       if ((key == 'theme' && config['themeOverride'] == false) ||
           (key == 'fontFamily' && config['fontFamilyOverride'] == false) ||
@@ -217,8 +205,6 @@ Map<String, dynamic> resolveGroupDefaults(
         continue;
       }
       if (key != 'path' && value != null) {
-        if (key == 'proxyProfileId') merged.remove('proxyConfig');
-        if (key == 'proxyConfig') merged.remove('proxyProfileId');
         merged[key] = value;
       }
     }
@@ -237,14 +223,11 @@ Map<String, dynamic> resolveGroupDefaults(
 /// Applies inherited [groupDefaults] to [host] without mutating the original.
 HostProfile applyGroupDefaults(
   HostProfile host,
-  Map<String, dynamic> groupDefaults, {
-  Set<String>? validProxyProfileIds,
-}) {
+  Map<String, dynamic> groupDefaults,
+) {
   if (groupDefaults.isEmpty) return host;
   final effective = Map<String, dynamic>.from(host.data);
   final hostIdentityId = effective['identityId']?.toString();
-  final hostHasUsableProxyProfile =
-      _hasUsableProxyProfileId(host.proxyProfileId, validProxyProfileIds);
   final hostUsername = _nonEmptyTrimmed(effective['username']?.toString());
   final authPolicyVersion = (effective['authPolicyVersion'] as num?)?.toInt();
   final hostHasManualSshCredentials = _nonEmpty(hostIdentityId) == null &&
@@ -268,10 +251,6 @@ HostProfile applyGroupDefaults(
     if (key == 'proxyProfileId' &&
         (effective['proxyConfig'] != null ||
             _nonEmpty(groupDefaults['proxyProfileId']?.toString()) == null)) {
-      continue;
-    }
-    if (key == 'proxyConfig' &&
-        (effective['proxyProfileId'] != null || hostHasUsableProxyProfile)) {
       continue;
     }
     final hostValue = effective[key];
@@ -307,23 +286,13 @@ ResolvedHostAuth resolveHostAuth(
   HostProfile host, {
   List<Map<String, dynamic>> identities = const [],
   List<Map<String, dynamic>> groupConfigs = const [],
-  List<ProxyProfile> proxyProfiles = const [],
   List<SshKeyProfile> keys = const [],
 }) {
   final groupPath = _nonEmptyTrimmed(host.group);
-  final validProxyIds = {
-    for (final profile in proxyProfiles)
-      if (profile.id.isNotEmpty) profile.id,
-  };
   final withGroup = groupPath != null && groupConfigs.isNotEmpty
       ? applyGroupDefaults(
           host,
-          resolveGroupDefaults(
-            groupPath,
-            groupConfigs,
-            validProxyProfileIds: validProxyIds,
-          ),
-          validProxyProfileIds: validProxyIds,
+          resolveGroupDefaults(groupPath, groupConfigs),
         )
       : host;
 
@@ -389,12 +358,10 @@ ResolvedHostAuth resolveHostAuth(
         _matchKeyByFilePaths(withGroup.data['identityFilePaths'], keys);
   }
 
-  final identityHasPasswordKey =
-      identity != null && identity.containsKey('password');
-  final password = identityHasPasswordKey
-      ? (_nonEmpty(identity['password']?.toString()) ??
+  final password = allowPasswordAuth
+      ? (_nonEmpty(identity?['password']?.toString()) ??
           _nonEmpty(withGroup.password))
-      : _nonEmpty(withGroup.password);
+      : null;
 
   final effectiveData = Map<String, dynamic>.from(withGroup.data)
     ..['username'] = username;

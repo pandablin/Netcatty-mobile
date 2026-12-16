@@ -14,19 +14,13 @@ String _toHex(Uint8List bytes) =>
     [for (final byte in bytes) byte.toRadixString(16).padLeft(2, '0')].join();
 
 void main() {
-  group('FIPS 180-4 SHA-1 and SHA-512', () {
+  group('FIPS 180-4 SHA-512', () {
     test('matches NIST FIPS 180-4 test vectors', () {
       final inputs = <String>[
         '',
         'abc',
         'abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq',
         'abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu',
-      ];
-      const expectedSha1 = <String>[
-        'da39a3ee5e6b4b0d3255bfef95601890afd80709',
-        'a9993e364706816aba3e25717850c26c9cd0d89d',
-        '84983e441c3bd26ebaae4aa1f95129e5e54670f1',
-        'a49b2446a02c645bf419f995b67091253a04a259',
       ];
       const expectedSha512 = <String>[
         'cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce'
@@ -41,7 +35,6 @@ void main() {
 
       for (var i = 0; i < inputs.length; i++) {
         final bytes = Uint8List.fromList(utf8.encode(inputs[i]));
-        expect(_toHex(sha1Digest(bytes)), expectedSha1[i]);
         expect(_toHex(sha512Digest(bytes)), expectedSha512[i]);
       }
     });
@@ -52,14 +45,14 @@ void main() {
       expect(expandIdentitiesForAuth(null), isNull);
     });
 
-    test('expands RsaPrivateKey to rsa-sha2-256, rsa-sha2-512, and ssh-rsa',
+    test('expands RsaPrivateKey with SHA-2 signatures only',
         () {
       final base = SSHKeyPair.fromPem(encryptedTestKey, testPassphrase);
       final expanded = expandIdentitiesForAuth(base)!;
 
       expect(
         expanded.map((k) => k.type).toList(),
-        ['rsa-sha2-256', 'rsa-sha2-512', 'ssh-rsa'],
+        ['rsa-sha2-256', 'rsa-sha2-512'],
       );
 
       final challenge =
@@ -72,7 +65,7 @@ void main() {
       }
     });
 
-    test('expands OpenSSHRsaKeyPair and verifies all three signature types',
+    test('expands OpenSSHRsaKeyPair and verifies both SHA-2 signature types',
         () {
       final rsa = SSHKeyPair.fromPem(encryptedTestKey, testPassphrase).single
           as RsaPrivateKey;
@@ -91,7 +84,7 @@ void main() {
       final expanded = expandIdentitiesForAuth(base)!;
       expect(
         expanded.map((k) => k.type).toList(),
-        ['rsa-sha2-256', 'rsa-sha2-512', 'ssh-rsa'],
+        ['rsa-sha2-256', 'rsa-sha2-512'],
       );
 
       final challenge =

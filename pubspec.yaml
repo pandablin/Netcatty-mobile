@@ -49,7 +49,6 @@ flutter:
   uses-material-design: true
   assets:
     - assets/
-    - assets/autocomplete/
     - assets/distro_png/
     - assets/docker/
     - assets/fonts/OFL-DMSans.txt

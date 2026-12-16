@@ -45,7 +45,6 @@ class _HostEditorState extends ConsumerState<HostEditor> {
   bool obscurePassword = true;
   bool obscureProxyPassword = true;
   bool pinned = false;
-  bool _hadIdentityId = false;
   late final String _initialUsername;
   late final HostAuthMethod _initialAuthMethod;
   late final String _initialPassword;
@@ -61,21 +60,20 @@ class _HostEditorState extends ConsumerState<HostEditor> {
             host,
             identities: vaultIdentitiesOf(vault),
             groupConfigs: vaultGroupConfigsOf(vault),
-            proxyProfiles: vault.proxyProfiles,
             keys: vault.keys,
           )
         : null;
     final rawIdentityId = host?.data['identityId']?.toString().trim() ?? '';
-    _hadIdentityId = rawIdentityId.isNotEmpty;
     final initialUsernameText = resolved != null &&
-            (_hadIdentityId ||
+            (rawIdentityId.isNotEmpty ||
                 (host?.username.trim().isEmpty ?? true) ||
                 host?.username == 'root')
         ? (resolved.username.isNotEmpty
             ? resolved.username
             : (host?.username ?? ''))
         : (host?.username ?? '');
-    final initialPasswordText = resolved?.password ?? host?.password ?? '';
+    // An inherited password belongs to its group or shared identity.
+    final initialPasswordText = host?.password ?? '';
     final initialKeyId = resolved?.identityFileId ?? host?.identityFileId;
     final resolvedAuthName = resolved == null
         ? null
@@ -638,7 +636,7 @@ class _HostEditorState extends ConsumerState<HostEditor> {
       ..['sshTcpConnectTimeoutSeconds'] =
           int.tryParse(connectTimeout.text) ?? 15
       ..['sshAuthReadyTimeoutSeconds'] = int.tryParse(authTimeout.text) ?? 30;
-    if (!_hadIdentityId || credentialsChanged) {
+    if (widget.host == null || credentialsChanged) {
       data['username'] = editedUsername;
       data['authMethod'] = authMethod.name;
       data['savePassword'] = true;

@@ -51,10 +51,6 @@ class TerminalOutputSink {
 
   Duration? _lastLineEnding;
 
-  /// Optional observer invoked with post-modifier, deduplicated user input
-  /// right before it is sent to the remote shell.
-  void Function(String data)? onUserInput;
-
   /// Entry point for `Terminal.onOutput`.
   ///
   /// The toolbar modifiers from [TerminalInputController] are applied first,
@@ -62,15 +58,7 @@ class TerminalOutputSink {
   /// chunk was a duplicate.
   void write(String value) {
     final filtered = _filter(_input.consume(value));
-    if (filtered.isEmpty) return;
-    onUserInput?.call(filtered);
-    _send(filtered);
-  }
-
-  /// Sends programmatic bytes (e.g. autocomplete accept/live-preview) directly
-  /// to the shell without applying toolbar modifiers or triggering [onUserInput].
-  void sendDirect(String value) {
-    if (value.isNotEmpty) _send(value);
+    if (filtered.isNotEmpty) _send(filtered);
   }
 
   String _filter(String value) {

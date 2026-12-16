@@ -1,7 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show HttpDate, HttpException;
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
+import 'package:xml/xml.dart';
 
 class UpdateCheckException implements Exception {
   const UpdateCheckException(this.message);
@@ -17,15 +20,11 @@ class UpdateCheckResult {
     required this.currentVersion,
     required this.latestVersion,
     required this.releaseUri,
-    this.releaseNotes = '',
-    this.isPrerelease = false,
   });
 
   final String currentVersion;
   final String latestVersion;
   final Uri releaseUri;
-  final String releaseNotes;
-  final bool isPrerelease;
 
   bool get isLatest =>
       compareReleaseVersions(currentVersion, latestVersion) == 0;
@@ -40,149 +39,385 @@ class UpdateCheckResult {
 class UpdateCheckService {
   UpdateCheckService({
     http.Client? client,
+    DateTime Function()? clock,
     this.requestTimeout = const Duration(seconds: 15),
   })  : _client = client ?? http.Client(),
-        _ownsClient = client == null;
+        _ownsClient = client == null,
+        _clock = clock ?? DateTime.now;
 
-  /// GitHub's `latest` endpoint excludes draft and prerelease releases, so the
-  /// normal update channel never advertises beta builds.
+  /// This fork publishes Android test builds as prereleases. The release list
+  /// includes them, whereas GitHub's /latest endpoint can return 404.
   static final latestReleaseApi = Uri.parse(
-    'https://api.github.com/repos/kmh1145/Netcatty-mobile/releases/latest',
+    'https://api.github.com/repos/pandablin/Netcatty-mobile/releases?per_page=30',
   );
   static final latestReleasePage = Uri.parse(
-    'https://github.com/kmh1145/Netcatty-mobile/releases/latest',
+    'https://github.com/pandablin/Netcatty-mobile/releases',
   );
-  static final releasesListApi = Uri.parse(
-    'https://api.github.com/repos/kmh1145/Netcatty-mobile/releases?per_page=20',
+  static final releaseFeed = Uri.parse(
+    'https://github.com/pandablin/Netcatty-mobile/releases.atom',
   );
-  static final releasesPage = Uri.parse(
-    'https://github.com/kmh1145/Netcatty-mobile/releases',
+  static const maxResponseBytes = 2 * 1024 * 1024;
+  static const cacheDuration = Duration(minutes: 10);
+  static const failureCooldown = Duration(minutes: 1);
+  static const _atomNamespace = 'http://www.w3.org/2005/Atom';
+  static final _releaseTag = RegExp(
+    r'^[vV]?[0-9]+(?:\.[0-9]+){0,2}'
+    r'(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?'
+    r'(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$',
   );
 
   final http.Client _client;
   final bool _ownsClient;
+  final DateTime Function() _clock;
   final Duration requestTimeout;
+  _ReleaseMetadata? _cached;
+  DateTime? _cacheExpiresAt;
+  Future<_ReleaseMetadata>? _inFlight;
+  UpdateCheckException? _lastFailure;
+  DateTime? _failureExpiresAt;
+  DateTime? _apiRetryAt;
+  UpdateCheckException? _apiFailure;
 
-  Future<UpdateCheckResult> check(
-    String currentVersion, {
-    bool includePrerelease = false,
-  }) async {
-    final requestUri = includePrerelease ? releasesListApi : latestReleaseApi;
-    late final http.Response response;
+  Future<UpdateCheckResult> check(String currentVersion) async {
+    final release = await _latest();
     try {
-      response = await _client.get(
-        requestUri,
-        headers: const {
-          'accept': 'application/vnd.github+json',
-          'x-github-api-version': '2022-11-28',
-          'user-agent': 'Netcatty-Mobile',
-        },
-      ).timeout(requestTimeout);
+      compareReleaseVersions(currentVersion, release.version);
+    } on FormatException {
+      throw const UpdateCheckException('最新 Release 版本号格式无效');
+    }
+    return UpdateCheckResult(
+      currentVersion: currentVersion,
+      latestVersion: release.version,
+      releaseUri: release.uri,
+    );
+  }
+
+  Future<_ReleaseMetadata> _latest() {
+    final now = _clock();
+    final cached = _cached;
+    if (cached != null && now.isBefore(_cacheExpiresAt!)) {
+      return Future.value(cached);
+    }
+    final failure = _lastFailure;
+    if (failure != null && now.isBefore(_failureExpiresAt!)) {
+      return Future.error(failure);
+    }
+    return _inFlight ??= _refresh();
+  }
+
+  Future<_ReleaseMetadata> _refresh() async {
+    try {
+      final release = await _fetchLatest();
+      _cached = release;
+      _cacheExpiresAt = _clock().add(cacheDuration);
+      _lastFailure = null;
+      _failureExpiresAt = null;
+      return release;
+    } on StateError catch (error) {
+      // A bounded response failure must stop the whole check, not try another
+      // source or return an expired success as if it were current.
+      final failure = UpdateCheckException(error.message);
+      _rememberFailure(failure);
+      throw failure;
+    } on UpdateCheckException catch (error) {
+      _rememberFailure(error);
+      rethrow;
+    } finally {
+      _inFlight = null;
+    }
+  }
+
+  void _rememberFailure(UpdateCheckException error) {
+    _lastFailure = error;
+    _failureExpiresAt = _clock().add(failureCooldown);
+  }
+
+  Future<_ReleaseMetadata> _fetchLatest() async {
+    UpdateCheckException? apiError = _apiFailure;
+    final retryAt = _apiRetryAt;
+    if (retryAt == null || !_clock().isBefore(retryAt)) {
+      http.Response? response;
+      try {
+        response = await _request(latestReleaseApi, api: true);
+      } on UpdateCheckException catch (error) {
+        apiError = error;
+      }
+      if (response != null) {
+        final status = response.statusCode;
+        if (status >= 200 && status < 300) {
+          _apiRetryAt = null;
+          _apiFailure = null;
+          try {
+            return _parseApi(utf8.decode(response.bodyBytes));
+          } on FormatException {
+            apiError = const UpdateCheckException('GitHub 返回了无法识别的版本信息');
+          }
+        } else if (status == 403 || status == 429) {
+          final now = _clock();
+          final retryAfter = _retryAfter(response.headers['retry-after'], now);
+          final exhausted =
+              response.headers['x-ratelimit-remaining']?.trim() == '0';
+          final reset = exhausted
+              ? _rateLimitReset(response.headers['x-ratelimit-reset'])
+              : null;
+          var nextAttempt = now.add(failureCooldown);
+          for (final candidate in [retryAfter, reset]) {
+            if (candidate != null && candidate.isAfter(nextAttempt)) {
+              nextAttempt = candidate;
+            }
+          }
+          _apiRetryAt = nextAttempt;
+          // An ordinary 403 may be a policy/access denial, not a rate limit.
+          apiError = status == 429 || exhausted || retryAfter != null
+              ? const UpdateCheckException('GitHub 请求过于频繁，请稍后重试')
+              : _httpError(status);
+          _apiFailure = apiError;
+        } else if (status >= 500 && status <= 599) {
+          apiError = _httpError(status);
+        } else {
+          // In particular, do not follow redirects or conceal missing repos.
+          throw _httpError(status);
+        }
+      }
+    }
+
+    try {
+      final response = await _request(releaseFeed, api: false);
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        throw _httpError(response.statusCode);
+      }
+      return _parseAtom(utf8.decode(response.bodyBytes));
+    } on UpdateCheckException catch (error) {
+      // Preserve a useful primary error, without displaying remote bodies.
+      throw apiError ?? error;
+    } on FormatException {
+      throw apiError ?? const UpdateCheckException('GitHub 返回了无法识别的版本信息');
+    }
+  }
+
+  Future<http.Response> _request(Uri uri, {required bool api}) async {
+    final abort = Completer<void>();
+    var timedOut = false;
+    StreamIterator<List<int>>? body;
+    final request =
+        http.AbortableRequest('GET', uri, abortTrigger: abort.future)
+          ..followRedirects = false
+          ..headers.addAll({
+            'accept':
+                api ? 'application/vnd.github+json' : 'application/atom+xml',
+            if (api) 'x-github-api-version': '2022-11-28',
+            'user-agent': 'Netcatty-Mobile',
+          });
+
+    void cancelSafely(Future<dynamic> Function() cancel) {
+      // A stream's cancellation cleanup may itself block or fail. Start it
+      // immediately, but never let it extend the request deadline.
+      try {
+        unawaited(cancel().then<void>((_) {}, onError: (Object _) {}));
+      } catch (_) {
+        // Cancellation is best effort for clients with synchronous failures.
+      }
+    }
+
+    void cancelBody() {
+      final reader = body;
+      if (reader != null) cancelSafely(reader.cancel);
+    }
+
+    Future<http.Response> read() async {
+      final response = await _client.send(request);
+      // StreamIterator only subscribes on moveNext. For early rejection or a
+      // late response, listen and cancel the original body directly instead.
+      if (timedOut ||
+          (response.contentLength != null &&
+              response.contentLength! > maxResponseBytes)) {
+        cancelSafely(() =>
+            response.stream.listen(null, onError: (Object _) {}).cancel());
+        if (timedOut) throw TimeoutException('Update request timed out');
+        throw StateError('云端响应超过安全大小限制（$maxResponseBytes 字节），已停止读取');
+      }
+      body = StreamIterator(response.stream);
+      try {
+        final bytes = BytesBuilder(copy: false);
+        var received = 0;
+        while (await body!.moveNext()) {
+          if (timedOut) throw TimeoutException('Update request timed out');
+          final chunk = body!.current;
+          received += chunk.length;
+          if (received > maxResponseBytes) {
+            throw StateError('云端响应超过安全大小限制（$maxResponseBytes 字节），已停止读取');
+          }
+          bytes.add(chunk);
+        }
+        return http.Response.bytes(
+          bytes.takeBytes(),
+          response.statusCode,
+          headers: response.headers,
+          request: response.request,
+          isRedirect: response.isRedirect,
+          persistentConnection: response.persistentConnection,
+          reasonPhrase: response.reasonPhrase,
+        );
+      } finally {
+        cancelBody();
+      }
+    }
+
+    try {
+      return await read().timeout(requestTimeout, onTimeout: () {
+        timedOut = true;
+        abort.complete();
+        cancelBody();
+        throw TimeoutException('Update request timed out');
+      });
     } on TimeoutException {
       throw const UpdateCheckException('检查更新超时，请稍后重试');
     } on http.ClientException {
       throw const UpdateCheckException('无法连接 GitHub，请检查网络后重试');
     }
-
-    if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw UpdateCheckException(
-        '检查更新失败（HTTP ${response.statusCode}）',
-      );
-    }
-
-    final Object? decoded;
-    try {
-      decoded = jsonDecode(response.body);
-    } on FormatException {
-      throw const UpdateCheckException('GitHub 返回了无法识别的版本信息');
-    }
-    if (includePrerelease) {
-      return _parseReleasesList(decoded, currentVersion);
-    }
-    if (decoded is! Map) {
-      throw const UpdateCheckException('GitHub 返回了无法识别的版本信息');
-    }
-    if (decoded['draft'] == true || decoded['prerelease'] == true) {
-      throw const UpdateCheckException('GitHub 返回的不是正式 Release');
-    }
-
-    final tagName = decoded['tag_name']?.toString().trim() ?? '';
-    if (tagName.isEmpty) {
-      throw const UpdateCheckException('最新 Release 缺少版本号');
-    }
-    final latestVersion = tagName.replaceFirst(RegExp(r'^[vV]'), '');
-    try {
-      compareReleaseVersions(currentVersion, latestVersion);
-    } on FormatException {
-      throw const UpdateCheckException('最新 Release 版本号格式无效');
-    }
-
-    final releaseNotes = (decoded['body']?.toString() ?? '').trim();
-    return UpdateCheckResult(
-      currentVersion: currentVersion,
-      latestVersion: latestVersion,
-      releaseUri: _resolveReleaseUri(
-        decoded['html_url']?.toString(),
-        fallback: latestReleasePage,
-      ),
-      releaseNotes: releaseNotes,
-      isPrerelease: false,
-    );
   }
 
-  UpdateCheckResult _parseReleasesList(
-    Object? decoded,
-    String currentVersion,
-  ) {
+  UpdateCheckException _httpError(int status) =>
+      UpdateCheckException('检查更新失败（HTTP $status）');
+
+  _ReleaseMetadata _parseApi(String body) {
+    final decoded = jsonDecode(body);
     if (decoded is! List) {
-      throw const UpdateCheckException('GitHub 返回了无法识别的版本信息');
+      throw const FormatException('Invalid release list');
     }
-    try {
-      _ReleaseVersion.parse(currentVersion);
-    } on FormatException {
-      throw const UpdateCheckException('最新 Release 版本号格式无效');
-    }
-
-    UpdateCheckResult? best;
-    for (final entry in decoded) {
-      if (entry is! Map) continue;
-      if (entry['draft'] == true) continue;
-      final tagName = entry['tag_name']?.toString().trim() ?? '';
-      if (tagName.isEmpty) continue;
-      final candidateVersion = tagName.replaceFirst(RegExp(r'^[vV]'), '');
-      try {
-        _ReleaseVersion.parse(candidateVersion);
-      } on FormatException {
-        continue;
-      }
-      if (best != null &&
-          compareReleaseVersions(candidateVersion, best.latestVersion) <= 0) {
-        continue;
-      }
-      best = UpdateCheckResult(
-        currentVersion: currentVersion,
-        latestVersion: candidateVersion,
-        releaseUri: _resolveReleaseUri(
-          entry['html_url']?.toString(),
-          fallback: releasesPage,
-        ),
-        releaseNotes: (entry['body']?.toString() ?? '').trim(),
-        isPrerelease: entry['prerelease'] == true,
+    _ReleaseMetadata? latest;
+    for (final release in decoded) {
+      if (release is! Map || release['draft'] == true) continue;
+      final rawTag = release['tag_name'];
+      if (rawTag is! String) continue;
+      final tagName = rawTag.trim();
+      if (!_releaseTag.hasMatch(tagName)) continue;
+      final candidate = _metadata(
+        tagName,
+        _trustedReleaseUri(release['html_url'], tagName: tagName) ??
+            latestReleasePage,
       );
+      if (candidate != null &&
+          (latest == null ||
+              compareReleaseVersions(candidate.version, latest.version) > 0)) {
+        latest = candidate;
+      }
     }
-    if (best == null) {
-      throw const UpdateCheckException('未找到可用的 GitHub Release');
+    if (latest == null) {
+      throw const UpdateCheckException('GitHub 仓库中没有可用的 Release');
     }
-    return best;
+    return latest;
   }
 
-  static Uri _resolveReleaseUri(String? rawUrl, {required Uri fallback}) {
-    final candidate = Uri.tryParse(rawUrl ?? '');
-    return candidate != null &&
-            candidate.scheme == 'https' &&
-            candidate.host == 'github.com'
-        ? candidate
-        : fallback;
+  _ReleaseMetadata _parseAtom(String body) {
+    if (RegExp(
+      r'<!\s*(?:DOCTYPE|ENTITY)\b',
+      caseSensitive: false,
+    ).hasMatch(body)) {
+      throw const UpdateCheckException('GitHub 返回了无法识别的版本信息');
+    }
+    final XmlDocument document;
+    try {
+      document = XmlDocument.parse(body);
+    } on XmlException {
+      throw const UpdateCheckException('GitHub 返回了无法识别的版本信息');
+    }
+    final roots = document.children.whereType<XmlElement>().toList();
+    if (roots.length != 1 || !_isAtom(roots.single, 'feed')) {
+      throw const UpdateCheckException('GitHub 返回了无法识别的版本信息');
+    }
+    _ReleaseMetadata? latest;
+    for (final entry in roots.single.children.whereType<XmlElement>()) {
+      if (!_isAtom(entry, 'entry')) continue;
+      for (final link in entry.children.whereType<XmlElement>()) {
+        if (!_isAtom(link, 'link') || link.getAttribute('rel') != 'alternate') {
+          continue;
+        }
+        final uri = _trustedReleaseUri(link.getAttribute('href'));
+        if (uri == null) continue;
+        final candidate = _metadata(uri.pathSegments.last, uri);
+        if (candidate != null &&
+            (latest == null ||
+                compareReleaseVersions(candidate.version, latest.version) >
+                    0)) {
+          latest = candidate;
+        }
+      }
+    }
+    if (latest == null) {
+      throw const UpdateCheckException('GitHub 仓库中没有可用的 Release');
+    }
+    return latest;
+  }
+
+  bool _isAtom(XmlElement element, String name) =>
+      element.name.local == name && element.name.namespaceUri == _atomNamespace;
+
+  _ReleaseMetadata? _metadata(String tagName, Uri uri) {
+    if (!_releaseTag.hasMatch(tagName)) return null;
+    final version = tagName.replaceFirst(RegExp(r'^[vV]'), '');
+    try {
+      compareReleaseVersions(version, version);
+      return _ReleaseMetadata(version, uri);
+    } on FormatException {
+      return null;
+    }
+  }
+
+  Uri? _trustedReleaseUri(Object? value, {String? tagName}) {
+    if (value is! String) return null;
+    final candidate = Uri.tryParse(value);
+    if (candidate == null ||
+        candidate.scheme != 'https' ||
+        candidate.host != 'github.com' ||
+        candidate.port != 443 ||
+        candidate.userInfo.isNotEmpty ||
+        candidate.hasQuery ||
+        candidate.hasFragment ||
+        value.contains('\\') ||
+        RegExp(r'%2f|%5c', caseSensitive: false).hasMatch(value)) {
+      return null;
+    }
+    final segments = candidate.pathSegments;
+    if (segments.length != 5 ||
+        segments[0] != 'pandablin' ||
+        segments[1] != 'Netcatty-mobile' ||
+        segments[2] != 'releases' ||
+        segments[3] != 'tag' ||
+        !_releaseTag.hasMatch(segments[4]) ||
+        (tagName != null && segments[4] != tagName)) {
+      return null;
+    }
+    return candidate;
+  }
+
+  DateTime? _retryAfter(String? value, DateTime now) {
+    if (value == null) return null;
+    final seconds = int.tryParse(value.trim());
+    try {
+      if (seconds != null) {
+        return seconds >= 0 && seconds <= 8640000000000
+            ? now.add(Duration(seconds: seconds))
+            : null;
+      }
+      return HttpDate.parse(value).toUtc();
+    } on HttpException {
+      return null;
+    } on FormatException {
+      return null;
+    } on ArgumentError {
+      return null;
+    }
+  }
+
+  DateTime? _rateLimitReset(String? value) {
+    final seconds = int.tryParse(value ?? '');
+    if (seconds == null || seconds < 0 || seconds > 8640000000000) return null;
+    try {
+      return DateTime.fromMillisecondsSinceEpoch(seconds * 1000, isUtc: true);
+    } on ArgumentError {
+      return null;
+    }
   }
 
   void close() {
@@ -190,23 +425,11 @@ class UpdateCheckService {
   }
 }
 
-bool shouldPromptForUpdate(
-  UpdateCheckResult result, {
-  required bool autoCheckUpdates,
-  required String skippedVersion,
-}) {
-  if (!autoCheckUpdates || !result.updateAvailable) {
-    return false;
-  }
-  final skipped = skippedVersion.trim();
-  if (skipped.isEmpty) {
-    return true;
-  }
-  try {
-    return compareReleaseVersions(result.latestVersion, skipped) > 0;
-  } on FormatException {
-    return result.latestVersion.trim() != skipped;
-  }
+class _ReleaseMetadata {
+  const _ReleaseMetadata(this.version, this.uri);
+
+  final String version;
+  final Uri uri;
 }
 
 int compareReleaseVersions(String left, String right) {
@@ -257,14 +480,9 @@ class _ReleaseVersion {
   factory _ReleaseVersion.parse(String value) {
     final withoutPrefix = value.trim().replaceFirst(RegExp(r'^[vV]'), '');
     final withoutBuild = withoutPrefix.split('+').first;
-    final match = RegExp(
-      r'^(\d+(?:\.\d+){0,2})(?:-([0-9A-Za-z._-]+)|([A-Za-z][0-9A-Za-z._-]*))?$',
-    ).firstMatch(withoutBuild);
-    if (match == null) {
-      throw FormatException('Invalid release version: $value');
-    }
-    final core = match.group(1)!;
-    final rawPre = match.group(2) ?? match.group(3);
+    final dash = withoutBuild.indexOf('-');
+    final core = dash < 0 ? withoutBuild : withoutBuild.substring(0, dash);
+    final rawPre = dash < 0 ? null : withoutBuild.substring(dash + 1);
     final parts = core.split('.');
     if (parts.isEmpty || parts.length > 3) {
       throw FormatException('Invalid release version: $value');
@@ -280,19 +498,13 @@ class _ReleaseVersion {
     while (numbers.length < 3) {
       numbers.add(0);
     }
-    List<String>? preRelease;
-    if (rawPre != null) {
-      final tokens = <String>[];
-      for (final segment in rawPre.split(RegExp(r'[._-]+'))) {
-        if (segment.isEmpty) continue;
-        for (final token in RegExp(r'\d+|[^\d]+').allMatches(segment)) {
-          tokens.add(token.group(0)!.toLowerCase());
-        }
-      }
-      if (tokens.isEmpty) {
-        throw FormatException('Invalid release version: $value');
-      }
-      preRelease = List<String>.unmodifiable(tokens);
+    final preRelease = rawPre
+        ?.split('.')
+        .where((part) => part.isNotEmpty)
+        .map((part) => part.toLowerCase())
+        .toList(growable: false);
+    if (preRelease?.isEmpty ?? false) {
+      throw FormatException('Invalid release version: $value');
     }
     return _ReleaseVersion(numbers, preRelease);
   }

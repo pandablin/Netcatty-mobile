@@ -796,9 +796,7 @@ const englishTranslations = <String, String>{
   '点按检查 GitHub 最新 Release': 'Tap to check the latest GitHub Release',
   '跳过此版本': 'Skip this version',
   '下次再说': 'Remind me later',
-  '接收 Beta 版本更新': 'Receive Beta updates',
-  '开启后检测预发布版本，关闭后仅检测最新正式版':
-      'Include pre-release builds; off checks latest stable only',
+  '查看下载页': 'View downloads',
   '未找到可用的 GitHub Release': 'No published GitHub Release found',
   'Mosh 需要平台原生 UDP 运行时，当前版本尚未启用。':
       'Mosh requires a native UDP runtime and is not enabled in this version.',
@@ -835,30 +833,6 @@ const englishTranslations = <String, String>{
   '拉取': 'Pull',
   r'调整 PID ${process.pid} 优先级': r'Adjust priority for PID ${process.pid}',
   '分屏': 'Split view',
-  '自动补全': 'Autocomplete',
-  '启用自动补全': 'Enable autocomplete',
-  '输入时根据历史命令和命令规范显示补全建议':
-      'Show command suggestions based on history and command specs as you type.',
-  '行内建议': 'Ghost text',
-  '在光标后显示灰色的建议文本（类似 fish shell）':
-      'Show inline gray suggestion text after the cursor (like fish shell).',
-  '弹出菜单': 'Popup menu',
-  '显示包含多个建议的浮动列表': 'Show a floating list of multiple suggestions.',
-  '历史命令提示范围': 'History suggestion scope',
-  '选择自动补全的历史建议来自当前主机，还是所有主机上执行过的命令':
-      'Choose whether autocomplete history suggestions come from the current host only, or from commands recorded on all hosts.',
-  '当前主机': 'Current host',
-  '全部主机': 'All hosts',
-  '显示代码片段': 'Show code snippets',
-  '在补全列表中显示匹配的代码片段。若片段较多、排在列表前面，可关闭此项':
-      'Include matching code snippets in the autocomplete list. Turn this off if snippets crowd out command and history suggestions.',
-  '清空补全历史': 'Clear autocomplete history',
-  '删除本地记录的命令补全历史': 'Delete locally recorded command autocomplete history',
-  '清空命令补全历史？': 'Clear autocomplete history?',
-  '将永久删除本地记录的命令历史与补全建议，此操作无法撤销。':
-      'This permanently deletes all locally recorded command history and autocomplete suggestions. This cannot be undone.',
-  '全部清空': 'Clear all',
-  '已清空命令补全历史': 'Autocomplete history cleared',
 };
 
 /// Ordered fragments cover dynamic values and infrastructure errors that are
@@ -1267,12 +1241,10 @@ const englishReplacements = <(String, String)>[
   ('当前为开发版本', 'This is a development build'),
   ('已是最新版本', 'Up to date'),
   ('发现新版本', 'New version available'),
-  ('，GitHub 已发布最新正式版本 ', '. Latest GitHub Release: '),
-  ('，GitHub 已发布最新 Beta 版本 ', '. Latest GitHub Beta Release: '),
+  ('，GitHub 已发布新版本 ', '. Latest GitHub Release: '),
   ('点按前往下载', 'tap to download'),
   ('点按查看最新 Release', 'tap to view the latest Release'),
-  ('最新正式版', 'latest stable release'),
-  ('最新 Beta 版', 'latest Beta release'),
+  ('最新版本', 'latest release'),
   ('当前版本', 'Current version'),
   ('GitHub 授权已取消', 'GitHub authorization cancelled'),
   ('GitHub 登录已取消', 'GitHub sign-in cancelled'),

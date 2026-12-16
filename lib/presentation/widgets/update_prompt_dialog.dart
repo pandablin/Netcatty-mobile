@@ -25,46 +25,11 @@ class AppleUpdatePromptDialog extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    final dark = theme.brightness == Brightness.dark;
-    final notes = result.releaseNotes.trim();
-
     return AppleAlertDialog(
       icon: const Icon(Icons.system_update_alt),
       title: LText('发现新版本 v${result.latestVersion}'),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          LText(
-            result.isPrerelease
-                ? '当前版本 v${result.currentVersion}，GitHub 已发布最新 Beta 版本 v${result.latestVersion}'
-                : '当前版本 v${result.currentVersion}，GitHub 已发布最新正式版本 v${result.latestVersion}',
-          ),
-          if (notes.isNotEmpty) ...[
-            const SizedBox(height: 12),
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxHeight: 160),
-              child: Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: scheme.onSurface.withValues(alpha: dark ? 0.08 : 0.05),
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                child: SingleChildScrollView(
-                  child: Text(
-                    notes,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: scheme.onSurfaceVariant,
-                      height: 1.4,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ],
-        ],
+      content: LText(
+        '当前版本 v${result.currentVersion}，GitHub 已发布新版本 v${result.latestVersion}',
       ),
       // In stacked AppleAlertDialog layout (`_RenderAppleAlertActions`),
       // actions[1] sits on top, actions[2] in the middle, and actions[0] at the bottom.
@@ -76,7 +41,7 @@ class AppleUpdatePromptDialog extends StatelessWidget {
         ),
         AppleDialogAction(
           key: const ValueKey('update-dialog-update'),
-          label: '更新',
+          label: '查看下载页',
           isDefault: true,
           onPressed: () => Navigator.of(context).pop(UpdatePromptAction.update),
         ),

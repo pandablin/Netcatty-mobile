@@ -27,7 +27,6 @@ const supportedCustomBackgroundScopes = <String>{'global', 'terminal'};
 const supportedTabAnimations = <String>{'fade', 'slide'};
 const supportedLiquidGlassModes = <String>{'none', 'standard', 'ultra'};
 const supportedTerminalSplitDirections = <String>{'topBottom', 'leftRight'};
-const supportedAutocompleteHistoryScopes = <String>{'host', 'global'};
 
 class TerminalCustomKey {
   const TerminalCustomKey({
@@ -66,11 +65,6 @@ class AppSettings {
     this.terminalTapToKeyboard = true,
     this.terminalImeSuggestions = true,
     this.terminalSplitDirection = 'topBottom',
-    this.terminalAutocompleteEnabled = false,
-    this.terminalAutocompleteGhostText = false,
-    this.terminalAutocompletePopupMenu = true,
-    this.terminalAutocompleteHistoryScope = 'host',
-    this.terminalAutocompleteShowSnippets = true,
     this.hostTapConnects = true,
     this.liveActivityEnabled = true,
     this.liveActivityShowCommand = true,
@@ -93,8 +87,7 @@ class AppSettings {
     this.aiBackgroundAlerts = true,
     this.aiBackgroundLocation = false,
     this.autoSyncEnabled = false,
-    this.autoCheckUpdates = true,
-    this.includeBetaUpdates = false,
+    this.autoCheckUpdates = false,
     this.skippedUpdateVersion = '',
     this.terminalQuickKeys = defaultTerminalQuickKeys,
     this.terminalCustomKeys = const [],
@@ -133,11 +126,6 @@ class AppSettings {
       json['aiModels'],
       selectedAiModel: selectedAiModel,
     );
-    final autocompletePopupMenu =
-        json['terminalAutocompletePopupMenu'] != false;
-    final autocompleteGhostText = autocompletePopupMenu
-        ? false
-        : json['terminalAutocompleteGhostText'] == true;
     return AppSettings(
       themeMode: json['themeMode']?.toString() ?? 'dark',
       uiThemeId: json['uiThemeId']?.toString() ?? 'claude',
@@ -158,14 +146,6 @@ class AppSettings {
       terminalSplitDirection: _terminalSplitDirection(
         json['terminalSplitDirection']?.toString(),
       ),
-      terminalAutocompleteEnabled: json['terminalAutocompleteEnabled'] == true,
-      terminalAutocompleteGhostText: autocompleteGhostText,
-      terminalAutocompletePopupMenu: autocompletePopupMenu,
-      terminalAutocompleteHistoryScope: _autocompleteHistoryScope(
-        json['terminalAutocompleteHistoryScope']?.toString(),
-      ),
-      terminalAutocompleteShowSnippets:
-          json['terminalAutocompleteShowSnippets'] != false,
       hostTapConnects: json['hostTapConnects'] != false,
       liveActivityEnabled: json['liveActivityEnabled'] != false,
       liveActivityShowCommand: json['liveActivityShowCommand'] != false,
@@ -201,8 +181,7 @@ class AppSettings {
       aiBackgroundAlerts: json['aiBackgroundAlerts'] != false,
       aiBackgroundLocation: json['aiBackgroundLocation'] == true,
       autoSyncEnabled: json['autoSyncEnabled'] == true,
-      autoCheckUpdates: json['autoCheckUpdates'] != false,
-      includeBetaUpdates: json['includeBetaUpdates'] == true,
+      autoCheckUpdates: json['autoCheckUpdates'] == true,
       skippedUpdateVersion:
           json['skippedUpdateVersion']?.toString().trim() ?? '',
       terminalQuickKeys: order,
@@ -235,21 +214,6 @@ class AppSettings {
   /// Preferred split layout when tapping the terminal split action button:
   /// 'topBottom' or 'leftRight'.
   final String terminalSplitDirection;
-
-  /// Whether terminal command autocomplete is enabled.
-  final bool terminalAutocompleteEnabled;
-
-  /// Show inline gray ghost text suggestions after the cursor.
-  final bool terminalAutocompleteGhostText;
-
-  /// Show floating popup menu of completion suggestions.
-  final bool terminalAutocompletePopupMenu;
-
-  /// Scope for history-backed autocomplete suggestions: 'host' or 'global'.
-  final String terminalAutocompleteHistoryScope;
-
-  /// Whether matching snippets are included in autocomplete suggestions.
-  final bool terminalAutocompleteShowSnippets;
 
   /// Tapping a host connects right away; long press opens its details
   /// (Termius style). When false, tapping opens the details.
@@ -300,9 +264,6 @@ class AppSettings {
   /// Automatically check GitHub Releases for app updates on launch (local only).
   final bool autoCheckUpdates;
 
-  /// Include pre-release (Beta) builds when checking for updates (local only).
-  final bool includeBetaUpdates;
-
   /// Latest release version explicitly skipped by the user (local only).
   final String skippedUpdateVersion;
   final List<String> terminalQuickKeys;
@@ -319,11 +280,6 @@ class AppSettings {
     bool? terminalTapToKeyboard,
     bool? terminalImeSuggestions,
     String? terminalSplitDirection,
-    bool? terminalAutocompleteEnabled,
-    bool? terminalAutocompleteGhostText,
-    bool? terminalAutocompletePopupMenu,
-    String? terminalAutocompleteHistoryScope,
-    bool? terminalAutocompleteShowSnippets,
     bool? hostTapConnects,
     bool? liveActivityEnabled,
     bool? liveActivityShowCommand,
@@ -347,7 +303,6 @@ class AppSettings {
     bool? aiBackgroundLocation,
     bool? autoSyncEnabled,
     bool? autoCheckUpdates,
-    bool? includeBetaUpdates,
     String? skippedUpdateVersion,
     List<String>? terminalQuickKeys,
     List<TerminalCustomKey>? terminalCustomKeys,
@@ -367,16 +322,6 @@ class AppSettings {
             terminalImeSuggestions ?? this.terminalImeSuggestions,
         terminalSplitDirection:
             terminalSplitDirection ?? this.terminalSplitDirection,
-        terminalAutocompleteEnabled:
-            terminalAutocompleteEnabled ?? this.terminalAutocompleteEnabled,
-        terminalAutocompleteGhostText:
-            terminalAutocompleteGhostText ?? this.terminalAutocompleteGhostText,
-        terminalAutocompletePopupMenu:
-            terminalAutocompletePopupMenu ?? this.terminalAutocompletePopupMenu,
-        terminalAutocompleteHistoryScope: terminalAutocompleteHistoryScope ??
-            this.terminalAutocompleteHistoryScope,
-        terminalAutocompleteShowSnippets: terminalAutocompleteShowSnippets ??
-            this.terminalAutocompleteShowSnippets,
         hostTapConnects: hostTapConnects ?? this.hostTapConnects,
         liveActivityEnabled: liveActivityEnabled ?? this.liveActivityEnabled,
         liveActivityShowCommand:
@@ -407,7 +352,6 @@ class AppSettings {
         aiBackgroundLocation: aiBackgroundLocation ?? this.aiBackgroundLocation,
         autoSyncEnabled: autoSyncEnabled ?? this.autoSyncEnabled,
         autoCheckUpdates: autoCheckUpdates ?? this.autoCheckUpdates,
-        includeBetaUpdates: includeBetaUpdates ?? this.includeBetaUpdates,
         skippedUpdateVersion: skippedUpdateVersion ?? this.skippedUpdateVersion,
         terminalQuickKeys: terminalQuickKeys ?? this.terminalQuickKeys,
         terminalCustomKeys: terminalCustomKeys ?? this.terminalCustomKeys,
@@ -424,11 +368,6 @@ class AppSettings {
         'terminalTapToKeyboard': terminalTapToKeyboard,
         'terminalImeSuggestions': terminalImeSuggestions,
         'terminalSplitDirection': terminalSplitDirection,
-        'terminalAutocompleteEnabled': terminalAutocompleteEnabled,
-        'terminalAutocompleteGhostText': terminalAutocompleteGhostText,
-        'terminalAutocompletePopupMenu': terminalAutocompletePopupMenu,
-        'terminalAutocompleteHistoryScope': terminalAutocompleteHistoryScope,
-        'terminalAutocompleteShowSnippets': terminalAutocompleteShowSnippets,
         'hostTapConnects': hostTapConnects,
         'liveActivityEnabled': liveActivityEnabled,
         'liveActivityShowCommand': liveActivityShowCommand,
@@ -452,7 +391,6 @@ class AppSettings {
         'aiBackgroundLocation': aiBackgroundLocation,
         'autoSyncEnabled': autoSyncEnabled,
         'autoCheckUpdates': autoCheckUpdates,
-        'includeBetaUpdates': includeBetaUpdates,
         'skippedUpdateVersion': skippedUpdateVersion,
         'terminalQuickKeys': terminalQuickKeys,
         'terminalCustomKeys':
@@ -476,9 +414,6 @@ class AppSettings {
 
   static String _terminalSplitDirection(String? value) =>
       supportedTerminalSplitDirections.contains(value) ? value! : 'topBottom';
-
-  static String _autocompleteHistoryScope(String? value) =>
-      supportedAutocompleteHistoryScopes.contains(value) ? value! : 'host';
 
   static String _aiReasoningEffort(String? value) =>
       supportedAiReasoningEfforts.contains(value)

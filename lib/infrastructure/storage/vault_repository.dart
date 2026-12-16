@@ -43,7 +43,6 @@ class VaultRepository {
   static const _deviceIdKey = 'netcatty_mobile_device_id_v1';
 
   final SharedPreferences _preferences;
-  SharedPreferences get preferences => _preferences;
   final FlutterSecureStorage _secureStorage;
   final BackgroundImageService _backgroundImageService;
   final _changes = StreamController<VaultChange>.broadcast();
@@ -248,7 +247,11 @@ class VaultRepository {
       final copy = Map<String, dynamic>.from(item);
       final id = copy['id']?.toString() ?? '';
       if (id.isNotEmpty) {
-        final password = await read('identity.$id.password');
+        final password = await _loadExtraSecret(
+          read,
+          'identity.$id.password',
+          copy['password'],
+        );
         if (password != null) copy['password'] = password;
       }
       hydrated.add(copy);
@@ -272,16 +275,40 @@ class VaultRepository {
       final path = copy['path']?.toString() ?? '';
       if (path.isNotEmpty) {
         final prefix = _groupSecretPrefix(path);
+        final proxy = copy['proxyConfig'];
         final values = await Future.wait([
-          read('$prefix.password'),
-          read('$prefix.telnetPassword'),
+          _loadExtraSecret(read, '$prefix.password', copy['password']),
+          _loadExtraSecret(
+            read,
+            '$prefix.telnetPassword',
+            copy['telnetPassword'],
+          ),
+          if (proxy is Map)
+            _loadExtraSecret(read, '$prefix.proxyPassword', proxy['password']),
         ]);
         if (values[0] != null) copy['password'] = values[0];
         if (values[1] != null) copy['telnetPassword'] = values[1];
+        if (proxy is Map && values[2] != null) {
+          copy['proxyConfig'] = {...proxy, 'password': values[2]};
+        }
       }
       hydrated.add(copy);
     }
     vault.extras['groupConfigs'] = hydrated;
+  }
+
+  Future<String?> _loadExtraSecret(
+    Future<String?> Function(String key) read,
+    String key,
+    Object? legacyValue,
+  ) async {
+    final stored = await read(key);
+    if (stored != null) return stored;
+    final legacy = legacyValue?.toString();
+    if (legacy == null || legacy.isEmpty) return null;
+    // Older builds kept desktop-compatible extra fields in the vault JSON.
+    await _writeSecret(key, legacy);
+    return legacy;
   }
 
   Future<void> saveVault(VaultData vault, {bool remote = false}) async {
@@ -333,6 +360,7 @@ class VaultRepository {
           final prefix = _groupSecretPrefix(path);
           await _writeSecret('$prefix.password', null);
           await _writeSecret('$prefix.telnetPassword', null);
+          await _writeSecret('$prefix.proxyPassword', null);
         }
       }
     }
@@ -374,6 +402,11 @@ class VaultRepository {
           '$prefix.telnetPassword',
           config['telnetPassword']?.toString(),
         );
+        final proxy = config['proxyConfig'];
+        await _writeSecret(
+          '$prefix.proxyPassword',
+          proxy is Map ? proxy['password']?.toString() : null,
+        );
       }
     }
     final sanitized = _withoutSecrets(vault);
@@ -390,6 +423,12 @@ class VaultRepository {
   /// platform keychain. This is intentionally limited to controller paths that
   /// only change snippets or other known non-secret metadata.
   Future<void> saveVaultMetadata(VaultData vault) async {
+    if (!_vaultSecretsLoaded &&
+        (vaultIdentitiesOf(vault).isNotEmpty ||
+            vaultGroupConfigsOf(vault).isNotEmpty)) {
+      // Preserve old extra-field passwords before rewriting the vault JSON.
+      await loadVault();
+    }
     final previousCache = _cachedVault;
     _cachedVault = vault;
     try {
@@ -439,14 +478,24 @@ class VaultRepository {
       sanitized.extras['groupConfigs'] = [
         for (final item in rawGroupConfigs)
           if (item is Map)
-            (Map<String, dynamic>.from(item)
-              ..remove('password')
-              ..remove('telnetPassword'))
+            _withoutGroupSecrets(item)
           else
             item,
       ];
     }
     return sanitized;
+  }
+
+  Map<String, dynamic> _withoutGroupSecrets(Map item) {
+    final config = Map<String, dynamic>.from(item)
+      ..remove('password')
+      ..remove('telnetPassword');
+    final proxy = config['proxyConfig'];
+    if (proxy is Map) {
+      config['proxyConfig'] = Map<String, dynamic>.from(proxy)
+        ..remove('password');
+    }
+    return config;
   }
 
   /// Stored settings read synchronously from the already-open preferences,
