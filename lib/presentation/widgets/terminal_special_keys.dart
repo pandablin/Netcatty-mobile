@@ -5,10 +5,12 @@ import 'package:flutter/material.dart';
 import 'package:netcatty_mobile/presentation/localization/localized_widgets.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:prism_ui/prism_ui.dart' as prism;
 
 import '../../application/settings_controller.dart';
 import '../../domain/models/settings.dart';
 import '../../infrastructure/ssh/ssh_service.dart';
+import 'apple_controls.dart';
 
 class TerminalSpecialKeys extends ConsumerStatefulWidget {
   const TerminalSpecialKeys({
@@ -26,6 +28,8 @@ class TerminalSpecialKeys extends ConsumerStatefulWidget {
     required this.onFullscreen,
     required this.split,
     required this.onSplit,
+    this.splitDirection = 'topBottom',
+    this.onSelectSplitDirection,
     this.transparentBackground = false,
     this.keyboardOpen,
     this.onShowKeyboard,
@@ -44,6 +48,8 @@ class TerminalSpecialKeys extends ConsumerStatefulWidget {
   final VoidCallback onFullscreen;
   final bool split;
   final VoidCallback? onSplit;
+  final String splitDirection;
+  final ValueChanged<String?>? onSelectSplitDirection;
   final bool transparentBackground;
 
   /// Whether the active terminal currently holds keyboard focus. When given
@@ -89,89 +95,163 @@ class _TerminalSpecialKeysState extends ConsumerState<TerminalSpecialKeys> {
             ? Colors.transparent
             : Theme.of(context).colorScheme.surface,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(8, 6, 8, 4),
+          padding: const EdgeInsets.fromLTRB(8, 4, 8, 2),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               _quickKeyGrid(normalized, definitions),
-              const SizedBox(height: 4),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                children: <Widget>[
-                  IconButton(
-                    key: const ValueKey('terminal-action-ai'),
-                    visualDensity: VisualDensity.compact,
-                    tooltip: localized('Catty Agent'),
-                    onPressed: widget.onAi,
-                    icon: Icon(
-                      Icons.auto_awesome,
-                      color: Theme.of(context).colorScheme.primary,
+              const SizedBox(height: 2),
+              SizedBox(
+                height: 36,
+                child: IconButtonTheme(
+                  data: IconButtonThemeData(
+                    style: IconButton.styleFrom(
+                      minimumSize: const Size(36, 36),
+                      padding: EdgeInsets.zero,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     ),
                   ),
-                  IconButton(
-                    key: const ValueKey('terminal-action-port-forward'),
-                    visualDensity: VisualDensity.compact,
-                    tooltip: localized('端口转发'),
-                    onPressed: widget.onPortForward,
-                    icon: const Icon(Icons.swap_horiz),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                    children: <Widget>[
+                      IconButton(
+                        key: const ValueKey('terminal-action-ai'),
+                        visualDensity: VisualDensity.compact,
+                        tooltip: localized('Catty Agent'),
+                        onPressed: widget.onAi,
+                        icon: Icon(
+                          Icons.auto_awesome,
+                          color: Theme.of(context).colorScheme.primary,
+                        ),
+                      ),
+                      IconButton(
+                        key: const ValueKey('terminal-action-port-forward'),
+                        visualDensity: VisualDensity.compact,
+                        tooltip: localized('端口转发'),
+                        onPressed: widget.onPortForward,
+                        icon: const Icon(Icons.swap_horiz),
+                      ),
+                      IconButton(
+                        key:
+                            const ValueKey('terminal-action-system-management'),
+                        visualDensity: VisualDensity.compact,
+                        tooltip: localized('系统管理'),
+                        onPressed: widget.onSystemManagement,
+                        icon: const Icon(Icons.admin_panel_settings_outlined),
+                      ),
+                      IconButton(
+                        key: const ValueKey(
+                            'terminal-action-picture-in-picture'),
+                        visualDensity: VisualDensity.compact,
+                        tooltip: widget.pictureInPicture ? '退出画中画' : '画中画',
+                        isSelected: widget.pictureInPicture,
+                        onPressed: widget.onPictureInPicture,
+                        icon: Icon(
+                          widget.pictureInPicture
+                              ? Icons.picture_in_picture_alt
+                              : Icons.picture_in_picture,
+                        ),
+                      ),
+                      IconButton(
+                        key: const ValueKey('terminal-action-fullscreen'),
+                        visualDensity: VisualDensity.compact,
+                        tooltip: widget.fullscreen ? '退出全屏' : '全屏',
+                        isSelected: widget.fullscreen,
+                        onPressed: widget.onFullscreen,
+                        icon: Icon(
+                          widget.fullscreen
+                              ? Icons.fullscreen_exit
+                              : Icons.fullscreen,
+                        ),
+                      ),
+                      _splitButton(context),
+                      IconButton(
+                        key: const ValueKey('terminal-action-edit'),
+                        visualDensity: VisualDensity.compact,
+                        tooltip: localized('编辑快捷键'),
+                        onPressed: () => _customize(context, normalized),
+                        icon: const Icon(Icons.tune, size: 20),
+                      ),
+                      _keyboardButton(),
+                    ]
+                        .map((button) => Expanded(child: button))
+                        .toList(growable: false),
                   ),
-                  IconButton(
-                    key: const ValueKey('terminal-action-system-management'),
-                    visualDensity: VisualDensity.compact,
-                    tooltip: localized('系统管理'),
-                    onPressed: widget.onSystemManagement,
-                    icon: const Icon(Icons.admin_panel_settings_outlined),
-                  ),
-                  IconButton(
-                    key: const ValueKey('terminal-action-picture-in-picture'),
-                    visualDensity: VisualDensity.compact,
-                    tooltip: widget.pictureInPicture ? '退出画中画' : '画中画',
-                    isSelected: widget.pictureInPicture,
-                    onPressed: widget.onPictureInPicture,
-                    icon: Icon(
-                      widget.pictureInPicture
-                          ? Icons.picture_in_picture_alt
-                          : Icons.picture_in_picture,
-                    ),
-                  ),
-                  IconButton(
-                    key: const ValueKey('terminal-action-fullscreen'),
-                    visualDensity: VisualDensity.compact,
-                    tooltip: widget.fullscreen ? '退出全屏' : '全屏',
-                    isSelected: widget.fullscreen,
-                    onPressed: widget.onFullscreen,
-                    icon: Icon(
-                      widget.fullscreen
-                          ? Icons.fullscreen_exit
-                          : Icons.fullscreen,
-                    ),
-                  ),
-                  IconButton(
-                    key: const ValueKey('terminal-action-split'),
-                    visualDensity: VisualDensity.compact,
-                    tooltip: localized('分屏'),
-                    isSelected: widget.split,
-                    onPressed: widget.onSplit,
-                    icon: const Icon(Icons.vertical_split_outlined),
-                  ),
-                  IconButton(
-                    key: const ValueKey('terminal-action-edit'),
-                    visualDensity: VisualDensity.compact,
-                    tooltip: localized('编辑快捷键'),
-                    onPressed: () => _customize(context, normalized),
-                    icon: const Icon(Icons.tune, size: 20),
-                  ),
-                  _keyboardButton(),
-                ]
-                    .map((button) => Expanded(child: button))
-                    .toList(growable: false),
+                ),
               ),
             ],
           ),
         ),
       ),
     );
+  }
+
+  Widget _splitButton(BuildContext context) {
+    final canSelectDirection =
+        widget.onSelectSplitDirection != null && widget.onSplit != null;
+    final icon = Icon(
+      widget.splitDirection == 'leftRight'
+          ? Icons.vertical_split_outlined
+          : Icons.splitscreen_outlined,
+    );
+    final button = IconButton(
+      key: const ValueKey('terminal-action-split'),
+      visualDensity: VisualDensity.compact,
+      tooltip: canSelectDirection ? null : localized('分屏'),
+      isSelected: widget.split,
+      onPressed: widget.onSplit,
+      icon: icon,
+    );
+    if (!canSelectDirection) return button;
+    return Semantics(
+      label: localized('分屏'),
+      child: Builder(
+        builder: (anchorContext) => GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onLongPress: () => _openSplitMenu(anchorContext),
+          child: button,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openSplitMenu(BuildContext anchorContext) async {
+    final onSelect = widget.onSelectSplitDirection;
+    if (onSelect == null) return;
+    HapticFeedback.selectionClick();
+    final selected = await showApplePopupMenu<String>(
+      anchorContext: anchorContext,
+      placement: prism.PopupPlacement.overAnchorEnd,
+      minWidth: 164,
+      maxWidth: 220,
+      items: [
+        AppleMenuEntry<String>(
+          key: const ValueKey('split-menu-top-bottom'),
+          value: 'topBottom',
+          label: '上下分屏',
+          icon: Icons.splitscreen_outlined,
+          checked: widget.split && widget.splitDirection == 'topBottom',
+        ),
+        AppleMenuEntry<String>(
+          key: const ValueKey('split-menu-left-right'),
+          value: 'leftRight',
+          label: '左右分屏',
+          icon: Icons.vertical_split_outlined,
+          checked: widget.split && widget.splitDirection == 'leftRight',
+        ),
+        if (widget.split)
+          const AppleMenuEntry<String>(
+            key: ValueKey('split-menu-exit'),
+            value: 'exit',
+            label: '退出分屏',
+            icon: Icons.close_fullscreen_outlined,
+            startsSection: true,
+          ),
+      ],
+    );
+    if (!mounted || selected == null) return;
+    onSelect(selected == 'exit' ? null : selected);
   }
 
   Widget _keyboardButton() {
@@ -203,16 +283,17 @@ class _TerminalSpecialKeysState extends ConsumerState<TerminalSpecialKeys> {
     // Thirteen or fourteen keys (e.g. the defaults plus Ctrl+C) still fit in
     // two rows instead of leaving one key alone on a third row.
     final columnCount = order.length > 12 && order.length <= 14 ? 7 : 6;
-    const rowHeight = 38.0;
+    const rowHeight = 33.0;
     final rowCount = (order.length / columnCount).ceil();
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
         for (var row = 0; row < rowCount; row++) ...[
-          if (row > 0) const SizedBox(height: 4),
+          if (row > 0) const SizedBox(height: 3),
           SizedBox(
             height: rowHeight,
             child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 for (var column = 0; column < columnCount; column++)
                   Expanded(
@@ -267,7 +348,7 @@ class _TerminalSpecialKeysState extends ConsumerState<TerminalSpecialKeys> {
                 ? Theme.of(context).colorScheme.onPrimaryContainer
                 : Theme.of(context).colorScheme.onSurface,
             shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(9),
+              borderRadius: BorderRadius.circular(8),
             ),
           ),
           child: key.icon == null
@@ -357,7 +438,7 @@ class _TerminalSpecialKeysState extends ConsumerState<TerminalSpecialKeys> {
   ) async {
     final working = [...current];
     final custom = [...widget.customKeys];
-    final result = await showModalBottomSheet<_QuickKeySettingsResult>(
+    final result = await showAppleBottomSheet<_QuickKeySettingsResult>(
       context: context,
       useSafeArea: true,
       isScrollControlled: true,
@@ -538,9 +619,9 @@ class _TerminalSpecialKeysState extends ConsumerState<TerminalSpecialKeys> {
   }) async {
     final label = TextEditingController(text: initial?.label);
     final value = TextEditingController(text: initial?.value);
-    return showDialog<TerminalCustomKey>(
+    return showAppleDialog<TerminalCustomKey>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => AppleAlertDialog(
         title: LText(initial == null ? '添加自定义快捷键' : '编辑自定义快捷键'),
         content: Column(
           mainAxisSize: MainAxisSize.min,

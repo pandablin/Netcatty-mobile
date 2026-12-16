@@ -6,74 +6,376 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:netcatty_mobile/application/app_update_controller.dart';
 import 'package:netcatty_mobile/application/home_navigation.dart';
-import 'package:netcatty_mobile/infrastructure/http_client_provider.dart';
 import 'package:netcatty_mobile/infrastructure/storage/vault_repository.dart';
+import 'package:netcatty_mobile/infrastructure/update_check_service.dart';
 import 'package:netcatty_mobile/presentation/home_shell.dart';
-import 'package:netcatty_mobile/presentation/localization/localized_widgets.dart';
-import 'package:package_info_plus/package_info_plus.dart';
+import 'package:netcatty_mobile/presentation/screens/settings_screen.dart';
+import 'package:netcatty_mobile/presentation/theme.dart';
+import 'package:netcatty_mobile/presentation/widgets/home_back_scope.dart';
+import 'package:netcatty_mobile/presentation/widgets/prism_bridge.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  Future<ProviderContainer> showSettings(
+  const secureStorageChannel =
+      MethodChannel('plugins.it_nomads.com/flutter_secure_storage');
+  const packageInfoChannel =
+      MethodChannel('dev.fluttercommunity.plus/package_info');
+
+  void installMocks() {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(secureStorageChannel, (_) async => null);
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(packageInfoChannel, (call) async {
+      if (call.method == 'getAll') {
+        return <String, dynamic>{
+          'appName': 'Netcatty',
+          'packageName': 'app.netcatty.mobile',
+          'version': '1.6.0',
+          'buildNumber': '31',
+        };
+      }
+      return null;
+    });
+  }
+
+  void clearMocks() {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(secureStorageChannel, null);
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(packageInfoChannel, null);
+  }
+
+  UpdateCheckService createMockUpdateService() => UpdateCheckService(
+        client: MockClient(
+          (_) async => http.Response(
+            jsonEncode([
+              {
+                'tag_name': 'v1.6.0',
+                'html_url':
+                    'https://github.com/pandablin/Netcatty-mobile/releases/tag/v1.6.0',
+              }
+            ]),
+            200,
+          ),
+        ),
+      );
+
+  Future<ProviderContainer> pumpSettingsHost(
+    WidgetTester tester, {
+    required VaultRepository repository,
+    required UpdateCheckService updateService,
+    required Widget child,
+    TargetPlatform platform = TargetPlatform.android,
+    bool transparentScaffold = false,
+  }) async {
+    var theme = NetcattyTheme.build(Brightness.dark, NetcattyTheme.defaultId)
+        .copyWith(platform: platform);
+    if (transparentScaffold) {
+      theme = theme.copyWith(
+        scaffoldBackgroundColor: Colors.transparent,
+        appBarTheme: theme.appBarTheme.copyWith(
+          backgroundColor: Colors.transparent,
+        ),
+      );
+    }
+    final container = ProviderContainer(
+      overrides: [
+        vaultRepositoryProvider.overrideWithValue(repository),
+        updateCheckServiceProvider.overrideWithValue(updateService),
+        currentAppVersionProvider.overrideWith((_) async => '1.6.0'),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: PrismAppScope(
+          liquidGlassMode: 'none',
+          child: MaterialApp(
+            theme: theme,
+            home: child,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    return container;
+  }
+
+  testWidgets(
+      'Settings subpage pops within 260ms on Android and ignores left-edge swipe gesture',
+      (tester) async {
+    tester.view.physicalSize = const Size(400, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    installMocks();
+    addTearDown(clearMocks);
+    SharedPreferences.setMockInitialValues({});
+    final repository = await VaultRepository.open();
+    final updateService = createMockUpdateService();
+    addTearDown(updateService.close);
+
+    await pumpSettingsHost(
+      tester,
+      repository: repository,
+      updateService: updateService,
+      platform: TargetPlatform.android,
+      child: const SettingsScreen(),
+    );
+
+    await tester.tap(find.byKey(const ValueKey('settings-appearance')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(
+      find.byKey(const ValueKey('custom-background-switch')),
+      findsOneWidget,
+    );
+
+    // Dragging from the left edge on Android must not hijack or pop the route.
+    await tester.dragFrom(const Offset(8, 300), const Offset(180, 0));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('custom-background-switch')),
+      findsOneWidget,
+    );
+
+    // Popping via the app bar back button finishes within the 220ms reverse duration.
+    await tester.tap(find.byTooltip('Back'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(
+      find.byKey(const ValueKey('custom-background-switch')),
+      findsNothing,
+    );
+    expect(find.byKey(const ValueKey('settings-appearance')), findsOneWidget);
+  });
+
+  testWidgets(
+      'Rapid tap on another section during pop exit does not overlap or stack pages',
+      (tester) async {
+    tester.view.physicalSize = const Size(400, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    installMocks();
+    addTearDown(clearMocks);
+    SharedPreferences.setMockInitialValues({});
+    final repository = await VaultRepository.open();
+    final updateService = createMockUpdateService();
+    addTearDown(updateService.close);
+
+    await pumpSettingsHost(
+      tester,
+      repository: repository,
+      updateService: updateService,
+      child: const SettingsScreen(),
+    );
+
+    await tester.tap(find.byKey(const ValueKey('settings-appearance')));
+    await tester.pumpAndSettle();
+
+    nestedNavigators[settingsTabIndex]!.currentState!.pop();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 40));
+
+    // Index page ignores taps while the exiting subpage is still animating out.
+    await tester.tap(
+      find.byKey(const ValueKey('settings-terminal')),
+      warnIfMissed: false,
+    );
+    await tester.pump(const Duration(milliseconds: 240));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.byKey(const ValueKey('custom-background-switch')),
+      findsNothing,
+    );
+    expect(
+      find.byKey(const ValueKey('terminal-split-direction')),
+      findsNothing,
+    );
+    expect(find.byKey(const ValueKey('settings-terminal')), findsOneWidget);
+
+    // Once the pop finishes, opening another section works normally.
+    await tester.tap(find.byKey(const ValueKey('settings-terminal')));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.byKey(const ValueKey('terminal-split-direction')),
+      200,
+    );
+    expect(
+      find.byKey(const ValueKey('terminal-split-direction')),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets(
+      'Transparent scaffold uses mutually exclusive cross-fade without overlapping text',
+      (tester) async {
+    tester.view.physicalSize = const Size(400, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    installMocks();
+    addTearDown(clearMocks);
+    SharedPreferences.setMockInitialValues({});
+    final repository = await VaultRepository.open();
+    final updateService = createMockUpdateService();
+    addTearDown(updateService.close);
+
+    await pumpSettingsHost(
+      tester,
+      repository: repository,
+      updateService: updateService,
+      transparentScaffold: true,
+      child: const SettingsScreen(),
+    );
+
+    double effectiveOpacity(Finder contentFinder) {
+      final ancestors = tester.widgetList<FadeTransition>(
+        find.ancestor(
+          of: contentFinder,
+          matching: find.byType(FadeTransition),
+        ),
+      );
+      expect(ancestors, isNotEmpty);
+      return ancestors.fold<double>(
+        1.0,
+        (product, widget) => product * widget.opacity.value,
+      );
+    }
+
+    final indexRow = find.byKey(const ValueKey('settings-appearance'));
+    final subpageControl =
+        find.byKey(const ValueKey('custom-background-switch'));
+
+    await tester.tap(indexRow);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 65));
+    // Early push (t = 0.25): index fades out while subpage stays invisible.
+    expect(effectiveOpacity(indexRow), greaterThan(0.0));
+    expect(effectiveOpacity(subpageControl), 0.0);
+
+    await tester.pump(const Duration(milliseconds: 65));
+    // Midpoint (t = 0.50): neither page is visible, avoiding double-text overlap.
+    expect(effectiveOpacity(indexRow), 0.0);
+    expect(effectiveOpacity(subpageControl), 0.0);
+
+    await tester.pump(const Duration(milliseconds: 65));
+    // Late push (t = 0.75): index stays hidden while subpage fades in.
+    expect(effectiveOpacity(indexRow), 0.0);
+    expect(effectiveOpacity(subpageControl), greaterThan(0.0));
+
+    await tester.pumpAndSettle();
+    expect(subpageControl, findsOneWidget);
+
+    nestedNavigators[settingsTabIndex]!.currentState!.pop();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 55));
+    // Early pop (t = 0.75): subpage fades out while index stays hidden.
+    expect(effectiveOpacity(indexRow), 0.0);
+    expect(effectiveOpacity(subpageControl), greaterThan(0.0));
+
+    await tester.pump(const Duration(milliseconds: 55));
+    // Midpoint pop (t = 0.50): neither page is visible.
+    expect(effectiveOpacity(indexRow), 0.0);
+    expect(effectiveOpacity(subpageControl), 0.0);
+
+    await tester.pump(const Duration(milliseconds: 55));
+    // Late pop (t = 0.25): subpage stays hidden while index fades back in.
+    expect(effectiveOpacity(indexRow), greaterThan(0.0));
+    expect(effectiveOpacity(subpageControl), 0.0);
+
+    await tester.pumpAndSettle();
+    expect(subpageControl, findsNothing);
+    expect(indexRow, findsOneWidget);
+  });
+
+  testWidgets(
+      'Switching away from Settings tab mid-pop finalizes exiting subpage cleanly',
+      (tester) async {
+    tester.view.physicalSize = const Size(400, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    installMocks();
+    addTearDown(clearMocks);
+    SharedPreferences.setMockInitialValues({});
+    final repository = await VaultRepository.open();
+    final updateService = createMockUpdateService();
+    addTearDown(updateService.close);
+
+    final container = await pumpSettingsHost(
+      tester,
+      repository: repository,
+      updateService: updateService,
+      child: const HomeShell(),
+    );
+
+    container.read(homeTabProvider.notifier).state = settingsTabIndex;
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('settings-appearance')));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('custom-background-switch')),
+      findsOneWidget,
+    );
+
+    // Pop the section, switch tabs mid-pop, and come back to Settings.
+    nestedNavigators[settingsTabIndex]!.currentState!.pop();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+
+    container.read(homeTabProvider.notifier).state = 0;
+    await tester.pump(const Duration(milliseconds: 100));
+    container.read(homeTabProvider.notifier).state = settingsTabIndex;
+    await tester.pumpAndSettle();
+
+    expect(
+      find.byKey(const ValueKey('custom-background-switch')),
+      findsNothing,
+    );
+    expect(find.byKey(const ValueKey('settings-appearance')), findsOneWidget);
+  });
+
+  Future<ProviderContainer> showHomeSettings(
     WidgetTester tester, {
     required VoidCallback onSystemExit,
     Widget Function(Widget child)? wrapHome,
   }) async {
+    installMocks();
+    addTearDown(clearMocks);
     SharedPreferences.setMockInitialValues({});
-    NetcattyLocalizations.use('zh-CN');
-    PackageInfo.setMockInitialValues(
-      appName: 'Netcatty',
-      packageName: 'app.netcatty.mobile.audit',
-      version: '1.10.0',
-      buildNumber: '48',
-      buildSignature: 'fixture',
-    );
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-    const storage =
-        MethodChannel('plugins.it_nomads.com/flutter_secure_storage');
-    messenger.setMockMethodCallHandler(storage, (_) async => null);
     messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
       if (call.method == 'SystemNavigator.pop') onSystemExit();
       return null;
     });
     addTearDown(() {
-      messenger.setMockMethodCallHandler(storage, null);
       messenger.setMockMethodCallHandler(SystemChannels.platform, null);
     });
     final repository = await VaultRepository.open();
-    final client = MockClient((request) async => http.Response(
-          jsonEncode([
-            {
-              'tag_name': 'v1.10.0',
-              'html_url':
-                  'https://github.com/pandablin/Netcatty-mobile/releases/tag/v1.10.0',
-              'draft': false,
-              'prerelease': true,
-            }
-          ]),
-          200,
-        ));
-    final container = ProviderContainer(overrides: [
-      vaultRepositoryProvider.overrideWithValue(repository),
-      httpClientProvider.overrideWithValue(client),
-      homeTabProvider.overrideWith((ref) => 4),
-    ]);
-    addTearDown(() async {
-      await tester.pumpWidget(const SizedBox.shrink());
-      container.dispose();
-      client.close();
-    });
-    await tester.pumpWidget(UncontrolledProviderScope(
-      container: container,
-      child: MaterialApp(
-        theme: ThemeData(platform: TargetPlatform.android),
-        home: wrapHome?.call(const HomeShell()) ?? const HomeShell(),
-      ),
-    ));
+    final updateService = createMockUpdateService();
+    addTearDown(updateService.close);
+    final container = await pumpSettingsHost(
+      tester,
+      repository: repository,
+      updateService: updateService,
+      child: wrapHome?.call(const HomeShell()) ?? const HomeShell(),
+    );
+    container.read(homeTabProvider.notifier).state = settingsTabIndex;
     await tester.pumpAndSettle();
     return container;
   }
@@ -82,30 +384,36 @@ void main() {
       'Android system back returns from a settings section to its index',
       (tester) async {
     var systemExits = 0;
-    await showSettings(tester, onSystemExit: () => systemExits++);
+    await showHomeSettings(tester, onSystemExit: () => systemExits++);
     await tester.tap(find.byKey(const ValueKey('settings-terminal')));
     await tester.pumpAndSettle();
-    expect(find.byType(BackButton), findsOneWidget);
+    expect(find.byTooltip('Back'), findsOneWidget);
 
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
 
     expect(systemExits, 0);
-    expect(find.byType(BackButton), findsNothing);
+    expect(find.byTooltip('Back'), findsNothing);
     expect(find.byKey(const ValueKey('settings-terminal')), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('settings index leaves Android back to the app root',
+  testWidgets('settings index returns to Vault before exiting the app',
       (tester) async {
     var systemExits = 0;
-    await showSettings(tester, onSystemExit: () => systemExits++);
+    final container =
+        await showHomeSettings(tester, onSystemExit: () => systemExits++);
+
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+
+    expect(systemExits, 0);
+    expect(container.read(homeTabProvider), homeTabIndex);
 
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
 
     expect(systemExits, 1);
-    expect(find.byKey(const ValueKey('settings-terminal')), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -113,35 +421,33 @@ void main() {
       (tester) async {
     var systemExits = 0;
     final container =
-        await showSettings(tester, onSystemExit: () => systemExits++);
+        await showHomeSettings(tester, onSystemExit: () => systemExits++);
     await tester.tap(find.byKey(const ValueKey('settings-terminal')));
     await tester.pumpAndSettle();
-    container.read(homeTabProvider.notifier).state = 1;
+    container.read(homeTabProvider.notifier).state = terminalTabIndex;
     await tester.pumpAndSettle();
 
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
 
-    expect(systemExits, 1);
-    expect(container.read(homeTabProvider), 1);
-    container.read(homeTabProvider.notifier).state = 4;
-    await tester.pumpAndSettle();
-    expect(find.byType(BackButton), findsOneWidget);
+    expect(systemExits, 0);
+    expect(container.read(homeTabProvider), settingsTabIndex);
+    expect(find.byTooltip('Back'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
   testWidgets('settings toolbar back keeps the nested navigation working',
       (tester) async {
     var systemExits = 0;
-    await showSettings(tester, onSystemExit: () => systemExits++);
+    await showHomeSettings(tester, onSystemExit: () => systemExits++);
     await tester.tap(find.byKey(const ValueKey('settings-appearance')));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byType(BackButton));
+    await tester.tap(find.byTooltip('Back'));
     await tester.pumpAndSettle();
 
     expect(systemExits, 0);
-    expect(find.byType(BackButton), findsNothing);
+    expect(find.byTooltip('Back'), findsNothing);
     expect(find.byKey(const ValueKey('settings-appearance')), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
@@ -150,7 +456,7 @@ void main() {
       (tester) async {
     var systemExits = 0;
     var handledBack = 0;
-    final container = await showSettings(
+    final container = await showHomeSettings(
       tester,
       onSystemExit: () => systemExits++,
       wrapHome: (child) => PopScope<void>(
@@ -163,7 +469,7 @@ void main() {
     );
     await tester.tap(find.byKey(const ValueKey('settings-terminal')));
     await tester.pumpAndSettle();
-    container.read(homeTabProvider.notifier).state = 1;
+    container.read(homeTabProvider.notifier).state = terminalTabIndex;
     await tester.pumpAndSettle();
 
     await tester.binding.handlePopRoute();
@@ -171,10 +477,8 @@ void main() {
 
     expect(handledBack, 1);
     expect(systemExits, 0);
-    expect(container.read(homeTabProvider), 1);
-    container.read(homeTabProvider.notifier).state = 4;
-    await tester.pumpAndSettle();
-    expect(find.byType(BackButton), findsOneWidget);
+    expect(container.read(homeTabProvider), settingsTabIndex);
+    expect(find.byTooltip('Back'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

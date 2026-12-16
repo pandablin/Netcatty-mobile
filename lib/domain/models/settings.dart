@@ -24,6 +24,9 @@ const supportedCustomBackgroundAlignments = <String>{
   'bottomRight',
 };
 const supportedCustomBackgroundScopes = <String>{'global', 'terminal'};
+const supportedTabAnimations = <String>{'fade', 'slide'};
+const supportedLiquidGlassModes = <String>{'none', 'standard', 'ultra'};
+const supportedTerminalSplitDirections = <String>{'topBottom', 'leftRight'};
 
 class TerminalCustomKey {
   const TerminalCustomKey({
@@ -57,6 +60,7 @@ class AppSettings {
     this.terminalSecureKeyboard = false,
     this.terminalTapToKeyboard = true,
     this.terminalImeSuggestions = true,
+    this.terminalSplitDirection = 'topBottom',
     this.hostTapConnects = true,
     this.liveActivityEnabled = true,
     this.liveActivityShowCommand = true,
@@ -66,6 +70,9 @@ class AppSettings {
     this.customBackgroundOpacity = 0.35,
     this.customBackgroundAlignment = 'center',
     this.customBackgroundScope = 'global',
+    this.floatingNavigationBar = true,
+    this.tabAnimation = 'fade',
+    this.liquidGlassMode = 'none',
     this.language = 'zh-CN',
     this.aiEndpoint = 'https://api.openai.com/v1',
     this.aiModel = defaultAiModel,
@@ -77,6 +84,8 @@ class AppSettings {
     this.aiBackgroundAlertDetails = false,
     this.aiBackgroundLocation = false,
     this.autoSyncEnabled = false,
+    this.autoCheckUpdates = false,
+    this.skippedUpdateVersion = '',
     this.terminalQuickKeys = defaultTerminalQuickKeys,
     this.terminalCustomKeys = const [],
   });
@@ -108,8 +117,7 @@ class AppSettings {
             _sameStrings(
               rawStoredOrder,
               previousMobileDefaultTerminalQuickKeys,
-            ) ||
-            _sameStrings(rawStoredOrder, homeEndDefaultTerminalQuickKeys)
+            )
         ? defaultTerminalQuickKeys
         : storedOrder;
     final selectedAiModel =
@@ -138,6 +146,9 @@ class AppSettings {
       terminalSecureKeyboard: json['terminalSecureKeyboard'] == true,
       terminalTapToKeyboard: json['terminalTapToKeyboard'] != false,
       terminalImeSuggestions: json['terminalImeSuggestions'] != false,
+      terminalSplitDirection: _terminalSplitDirection(
+        json['terminalSplitDirection']?.toString(),
+      ),
       hostTapConnects: json['hostTapConnects'] != false,
       liveActivityEnabled: json['liveActivityEnabled'] != false,
       liveActivityShowCommand: json['liveActivityShowCommand'] != false,
@@ -154,6 +165,9 @@ class AppSettings {
       customBackgroundScope: _customBackgroundScope(
         json['customBackgroundScope']?.toString(),
       ),
+      floatingNavigationBar: json['floatingNavigationBar'] != false,
+      tabAnimation: _tabAnimation(json['tabAnimation']?.toString()),
+      liquidGlassMode: _liquidGlassMode(json['liquidGlassMode']?.toString()),
       language: json['language']?.toString() ?? 'zh-CN',
       aiEndpoint: json['aiEndpoint']?.toString() ?? 'https://api.openai.com/v1',
       aiModel:
@@ -175,6 +189,9 @@ class AppSettings {
       aiBackgroundAlertDetails: json['aiBackgroundAlertDetails'] == true,
       aiBackgroundLocation: json['aiBackgroundLocation'] == true,
       autoSyncEnabled: json['autoSyncEnabled'] == true,
+      autoCheckUpdates: json['autoCheckUpdates'] == true,
+      skippedUpdateVersion:
+          json['skippedUpdateVersion']?.toString().trim() ?? '',
       terminalQuickKeys: order,
       terminalCustomKeys: customKeys,
     );
@@ -202,6 +219,10 @@ class AppSettings {
   /// upstream xterm behaviour (reset after every key).
   final bool terminalImeSuggestions;
 
+  /// Preferred split layout when tapping the terminal split action button:
+  /// 'topBottom' or 'leftRight'.
+  final String terminalSplitDirection;
+
   /// Tapping a host connects right away; long press opens its details
   /// (Termius style). When false, tapping opens the details.
   final bool hostTapConnects;
@@ -217,6 +238,15 @@ class AppSettings {
   final double customBackgroundOpacity;
   final String customBackgroundAlignment;
   final String customBackgroundScope;
+
+  /// Floating liquid-glass capsule dock (`true`) or opaque docked bar (`false`).
+  final bool floatingNavigationBar;
+
+  /// Home tab switch transition: 'fade' or 'slide'.
+  final String tabAnimation;
+
+  /// Liquid glass shader quality on the floating bar: 'none', 'standard' or 'ultra'.
+  final String liquidGlassMode;
   final String language;
   final String aiEndpoint;
   final String aiModel;
@@ -242,6 +272,12 @@ class AppSettings {
   /// drops Live Activity updates from background-audio apps).
   final bool aiBackgroundLocation;
   final bool autoSyncEnabled;
+
+  /// Automatically check GitHub Releases for app updates on launch (local only).
+  final bool autoCheckUpdates;
+
+  /// Latest release version explicitly skipped by the user (local only).
+  final String skippedUpdateVersion;
   final List<String> terminalQuickKeys;
   final List<TerminalCustomKey> terminalCustomKeys;
 
@@ -255,6 +291,7 @@ class AppSettings {
     bool? terminalSecureKeyboard,
     bool? terminalTapToKeyboard,
     bool? terminalImeSuggestions,
+    String? terminalSplitDirection,
     bool? hostTapConnects,
     bool? liveActivityEnabled,
     bool? liveActivityShowCommand,
@@ -264,6 +301,9 @@ class AppSettings {
     double? customBackgroundOpacity,
     String? customBackgroundAlignment,
     String? customBackgroundScope,
+    bool? floatingNavigationBar,
+    String? tabAnimation,
+    String? liquidGlassMode,
     String? language,
     String? aiEndpoint,
     String? aiModel,
@@ -275,6 +315,8 @@ class AppSettings {
     bool? aiBackgroundAlertDetails,
     bool? aiBackgroundLocation,
     bool? autoSyncEnabled,
+    bool? autoCheckUpdates,
+    String? skippedUpdateVersion,
     List<String>? terminalQuickKeys,
     List<TerminalCustomKey>? terminalCustomKeys,
   }) =>
@@ -291,6 +333,8 @@ class AppSettings {
             terminalTapToKeyboard ?? this.terminalTapToKeyboard,
         terminalImeSuggestions:
             terminalImeSuggestions ?? this.terminalImeSuggestions,
+        terminalSplitDirection:
+            terminalSplitDirection ?? this.terminalSplitDirection,
         hostTapConnects: hostTapConnects ?? this.hostTapConnects,
         liveActivityEnabled: liveActivityEnabled ?? this.liveActivityEnabled,
         liveActivityShowCommand:
@@ -305,6 +349,10 @@ class AppSettings {
             customBackgroundAlignment ?? this.customBackgroundAlignment,
         customBackgroundScope:
             customBackgroundScope ?? this.customBackgroundScope,
+        floatingNavigationBar:
+            floatingNavigationBar ?? this.floatingNavigationBar,
+        tabAnimation: tabAnimation ?? this.tabAnimation,
+        liquidGlassMode: liquidGlassMode ?? this.liquidGlassMode,
         language: language ?? this.language,
         aiEndpoint: aiEndpoint ?? this.aiEndpoint,
         aiModel: aiModel ?? this.aiModel,
@@ -318,6 +366,8 @@ class AppSettings {
             aiBackgroundAlertDetails ?? this.aiBackgroundAlertDetails,
         aiBackgroundLocation: aiBackgroundLocation ?? this.aiBackgroundLocation,
         autoSyncEnabled: autoSyncEnabled ?? this.autoSyncEnabled,
+        autoCheckUpdates: autoCheckUpdates ?? this.autoCheckUpdates,
+        skippedUpdateVersion: skippedUpdateVersion ?? this.skippedUpdateVersion,
         terminalQuickKeys: terminalQuickKeys ?? this.terminalQuickKeys,
         terminalCustomKeys: terminalCustomKeys ?? this.terminalCustomKeys,
       );
@@ -332,6 +382,7 @@ class AppSettings {
         'terminalSecureKeyboard': terminalSecureKeyboard,
         'terminalTapToKeyboard': terminalTapToKeyboard,
         'terminalImeSuggestions': terminalImeSuggestions,
+        'terminalSplitDirection': terminalSplitDirection,
         'hostTapConnects': hostTapConnects,
         'liveActivityEnabled': liveActivityEnabled,
         'liveActivityShowCommand': liveActivityShowCommand,
@@ -341,6 +392,9 @@ class AppSettings {
         'customBackgroundOpacity': customBackgroundOpacity,
         'customBackgroundAlignment': customBackgroundAlignment,
         'customBackgroundScope': customBackgroundScope,
+        'floatingNavigationBar': floatingNavigationBar,
+        'tabAnimation': tabAnimation,
+        'liquidGlassMode': liquidGlassMode,
         'language': language,
         'aiEndpoint': aiEndpoint,
         'aiModel': aiModel,
@@ -352,6 +406,8 @@ class AppSettings {
         'aiBackgroundAlertDetails': aiBackgroundAlertDetails,
         'aiBackgroundLocation': aiBackgroundLocation,
         'autoSyncEnabled': autoSyncEnabled,
+        'autoCheckUpdates': autoCheckUpdates,
+        'skippedUpdateVersion': skippedUpdateVersion,
         'terminalQuickKeys': terminalQuickKeys,
         'terminalCustomKeys':
             terminalCustomKeys.map((key) => key.toJson()).toList(),
@@ -365,6 +421,15 @@ class AppSettings {
 
   static String _customBackgroundScope(String? value) =>
       supportedCustomBackgroundScopes.contains(value) ? value! : 'global';
+
+  static String _tabAnimation(String? value) =>
+      supportedTabAnimations.contains(value) ? value! : 'fade';
+
+  static String _liquidGlassMode(String? value) =>
+      supportedLiquidGlassModes.contains(value) ? value! : 'none';
+
+  static String _terminalSplitDirection(String? value) =>
+      supportedTerminalSplitDirections.contains(value) ? value! : 'topBottom';
 
   static String _aiReasoningEffort(String? value) =>
       supportedAiReasoningEfforts.contains(value)
@@ -394,25 +459,9 @@ class AppSettings {
   }
 }
 
-/// Two rows of six with the arrow keys as a cross (↑ above ↓). Home and End
-/// gave way to Ctrl+C and | in 1.8.2.
+/// Two rows of six: Esc, Alt, Home, ↑, End and paste above Tab, Ctrl, ←, ↓,
+/// → and Shift.
 const defaultTerminalQuickKeys = <String>[
-  'escape',
-  'alt',
-  'ctrlC',
-  'arrowUp',
-  'pipe',
-  'paste',
-  'tab',
-  'ctrl',
-  'arrowLeft',
-  'arrowDown',
-  'arrowRight',
-  'shift',
-];
-
-/// Defaults up to 1.8.1; migrated to [defaultTerminalQuickKeys].
-const homeEndDefaultTerminalQuickKeys = <String>[
   'escape',
   'alt',
   'home',
@@ -443,7 +492,7 @@ const previousMobileDefaultTerminalQuickKeys = <String>[
 ];
 
 const supportedTerminalQuickKeys = <String>[
-  ...homeEndDefaultTerminalQuickKeys,
+  ...defaultTerminalQuickKeys,
   'ctrlC',
   'ctrlD',
   'ctrlZ',

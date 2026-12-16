@@ -58,4 +58,19 @@ class SettingsController extends StateNotifier<AppSettings> {
     final persisted = await repository.loadSettings();
     await update(persisted.copyWith(terminalSecureKeyboard: enabled));
   }
+
+  Future<void> updateTerminalSplitDirection(String direction) async {
+    final persisted = await repository.loadSettings();
+    await update(persisted.copyWith(terminalSplitDirection: direction));
+  }
+
+  Future<void> updateAutoCheckUpdates(bool enabled) async {
+    final persisted = await repository.loadSettings();
+    await update(persisted.copyWith(autoCheckUpdates: enabled));
+  }
+
+  Future<void> updateSkippedUpdateVersion(String version) async {
+    final persisted = await repository.loadSettings();
+    await update(persisted.copyWith(skippedUpdateVersion: version.trim()));
+  }
 }

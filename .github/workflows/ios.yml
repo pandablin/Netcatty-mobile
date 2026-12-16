@@ -96,10 +96,21 @@ jobs:
         run: |
           xcodebuild -version
           pod --version
-      - uses: subosito/flutter-action@v2
+      - name: Select Flutter for the tagged source
+        id: flutter
+        working-directory: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          if git cat-file -e HEAD:packages/prism_ui/pubspec.yaml 2>/dev/null; then
+            printf '%s\n' 'version=3.50.2' >> "$GITHUB_OUTPUT"
+          else
+            printf '%s\n' 'version=3.44.4' >> "$GITHUB_OUTPUT"
+          fi
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
         with:
           channel: stable
-          flutter-version: 3.44.4
+          flutter-version: ${{ steps.flutter.outputs.version }}
           cache: false
       - name: Install Flutter dependencies
         working-directory: source

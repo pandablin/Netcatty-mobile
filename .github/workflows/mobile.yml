@@ -67,10 +67,10 @@ jobs:
       - name: Record immutable source
         id: source
         run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-      - uses: subosito/flutter-action@v2
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
         with:
           channel: stable
-          flutter-version: 3.44.4
+          flutter-version: 3.50.2
           cache: false
       - run: python -B -m unittest discover -s scripts/tests -v
       - run: python -B -m unittest discover -s tests -p 'test_sync_upstream.py' -v
@@ -104,10 +104,10 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-      - uses: subosito/flutter-action@v2
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
         with:
           channel: stable
-          flutter-version: 3.44.4
+          flutter-version: 3.50.2
           cache: false
       - run: flutter pub get
       - name: Ensure APK verification tools
