@@ -10,6 +10,7 @@ import '../../domain/models/host.dart';
 import '../../domain/models/settings.dart';
 import '../../domain/models/vault.dart';
 import 'background_image_service.dart';
+import 'sftp_bookmark_store.dart';
 import '../ai/ai_workspace.dart';
 import '../ssh/host_auth_resolver.dart';
 
@@ -46,6 +47,7 @@ class VaultRepository {
   final FlutterSecureStorage _secureStorage;
   final BackgroundImageService _backgroundImageService;
   final _changes = StreamController<VaultChange>.broadcast();
+  late final sftpBookmarks = SftpBookmarkStore(_preferences);
   late final aiWorkspace = AiWorkspace(
     read: (key) =>
         _secureStorage.read(key: 'netcatty.mobile.ai.workspace.$key'),

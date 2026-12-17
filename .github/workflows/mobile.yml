@@ -41,6 +41,7 @@ jobs:
     timeout-minutes: 30
     outputs:
       sha: ${{ steps.source.outputs.sha }}
+      release: ${{ steps.release.outputs.enabled }}
     steps:
       - name: Validate dispatch inputs
         env:
@@ -67,6 +68,29 @@ jobs:
       - name: Record immutable source
         id: source
         run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Check the release tag for this push
+        id: release
+        if: github.repository == 'pandablin/Netcatty-mobile' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        shell: bash
+        run: |
+          TAG=$(python -B - <<'PY'
+          from pathlib import Path
+          from scripts.package_android import parse_version
+
+          version = parse_version(Path("pubspec.yaml").read_text(encoding="utf-8"))
+          print("v" + version.name)
+          PY
+          )
+          TAG_REF="refs/tags/$TAG"
+          if git show-ref --verify --quiet "$TAG_REF"; then
+            TAG_SHA=$(git rev-parse --verify "${TAG_REF}^{commit}")
+            if [[ "$TAG_SHA" != "$(git rev-parse HEAD)" ]]; then
+              echo "$TAG already points to $TAG_SHA. This push will run checks only."
+              echo 'enabled=false' >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+          echo 'enabled=true' >> "$GITHUB_OUTPUT"
       - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
         with:
           channel: stable
@@ -80,7 +104,11 @@ jobs:
       - run: flutter test --no-pub
 
   android:
-    if: github.repository == 'pandablin/Netcatty-mobile' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    if: >-
+      github.repository == 'pandablin/Netcatty-mobile' &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'push' && needs.checks.outputs.release == 'true'))
     needs: checks
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -167,7 +195,7 @@ jobs:
     # Android keeps its existing release path. iOS supplements that same tagged
     # source only after Android succeeds, including protected upstream merges.
     needs: [checks, android]
-    if: github.repository == 'pandablin/Netcatty-mobile' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    if: needs.android.result == 'success'
     permissions:
       contents: write
     uses: ./.github/workflows/ios.yml

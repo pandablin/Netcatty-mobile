@@ -165,6 +165,8 @@ FileTransferService
 
 `RemoteArchive` 只负责已转义的远程命令，缺少服务端工具时不自动安装；远程解压要求新建目标目录，手机侧无解压入口。多选压缩在远程使用 tar/zip，手机侧由 `zipSelection` 流式生成 ZIP，使用临时文件、CRC32 和数据描述符，不支持 ZIP64；失败清理自己的临时文件。
 
+远程目录和多选项目下载复用逐文件传输。文件预览按类型分流。常见图片使用 `SftpImagePreview` 缩放和分享，日志和大文本使用 `SftpLogViewer` 以有界缓冲流式查看。PDF 缓存在本地后由 Android `PdfPreviewChannel` 或 iOS `PDFKit` 按页渲染。目录书签与最近路径保存在本机 `SftpBookmarkStore`。
+
 `SftpEditor` 捕获打开文件时的服务，保存失败保留编辑缓冲区；行号与文本共享垂直滚动，关闭自动换行时文本可水平滚动。开启自动换行后，行号栏使用与编辑区相同的字体、缩放比例、行高和可用宽度测量视觉行，逻辑行号仅显示在首个视觉行，后续折行留空。编辑区使用原始指针监听实现双指缩放（6–32 pt），不会占用单指文本选择手势，行号与折行测量随字号同步更新。文件内搜索由 `findEditorMatches` 生成非重叠 `TextRange`，支持普通文本、Unicode 全词边界、正则表达式和大小写选项；无效正则只显示错误，不改变文件。结果最多保留 10000 个范围，超限计数显示 `+`，搜索结果在 `CodeTextController` 中与语法着色合并绘制，导航时同步选择并按视觉行滚动。`CodeTextController` 提供轻量语法着色，不是完整语言解析器，超过 20 万字符或输入法正在组合文本时不高亮。`AppSettings.sftpSyntaxHighlight` 控制开关，默认开启。
 
 ## 服务器识别与性能监控
@@ -186,7 +188,7 @@ FileTransferService
 
 ## 系统管理
 
-`SystemManagementService` 将远程命令输出转换为 `domain/models/system_management.dart` 中的模型。UI 由 `SystemManagementSheet` 和五组 Panel 组成：
+`SystemManagementService` 将远程命令输出转换为 `domain/models/system_management.dart` 中的模型。`SystemManagementSheet` 包含以下组件：
 
 - `DockerManagerPanel`
 - `DockerComposePanel`

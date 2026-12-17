@@ -3,6 +3,7 @@ import AVKit
 import CoreMedia
 import CoreVideo
 import Flutter
+import PDFKit
 import UIKit
 
 @main
@@ -10,6 +11,8 @@ import UIKit
   private var sshBackgroundTask: UIBackgroundTaskIdentifier = .invalid
   private let sshBackgroundAudioKeeper = SshBackgroundAudioKeeper()
   private var pictureInPictureChannel: FlutterMethodChannel?
+  private var pdfPreviewChannel: FlutterMethodChannel?
+  private var pdfDocuments: [String: PDFDocument] = [:]
   private var liveActivityChannel: FlutterMethodChannel?
   private var terminalPictureInPictureStorage: AnyObject?
 
@@ -54,6 +57,14 @@ import UIKit
     liveActivityChannel = LiveActivityBridge.register(
       messenger: engineBridge.applicationRegistrar.messenger()
     )
+    let pdfChannel = FlutterMethodChannel(
+      name: "app.netcatty.mobile/pdf_preview",
+      binaryMessenger: engineBridge.applicationRegistrar.messenger()
+    )
+    self.pdfPreviewChannel = pdfChannel
+    pdfChannel.setMethodCallHandler { [weak self] call, result in
+      self?.handlePdfPreviewCall(call, result: result)
+    }
     let pictureInPictureChannel = FlutterMethodChannel(
       name: "app.netcatty.mobile/picture_in_picture",
       binaryMessenger: engineBridge.applicationRegistrar.messenger()
@@ -101,6 +112,88 @@ import UIKit
       default:
         result(FlutterMethodNotImplemented)
       }
+    }
+  }
+
+  private func handlePdfPreviewCall(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+    switch call.method {
+    case "openDocument":
+      guard let args = call.arguments as? [String: Any],
+            let path = args["path"] as? String else {
+        result(FlutterError(code: "invalid_args", message: "Missing PDF path", details: nil))
+        return
+      }
+      let url = URL(fileURLWithPath: path)
+      guard let metadata = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
+            metadata.isRegularFile == true,
+            let fileSize = metadata.fileSize, fileSize > 0, fileSize <= 64 * 1024 * 1024,
+            pdfDocuments.count < 4 else {
+        result(FlutterError(code: "pdf_open_failed", message: "Invalid or oversized PDF file", details: nil))
+        return
+      }
+      guard let doc = PDFDocument(url: url) else {
+        result(FlutterError(code: "pdf_open_failed", message: "Failed to open PDF", details: nil))
+        return
+      }
+      let docId = UUID().uuidString
+      pdfDocuments[docId] = doc
+      result(["docId": docId, "pageCount": doc.pageCount])
+    case "renderPage":
+      guard let args = call.arguments as? [String: Any],
+            let docId = args["docId"] as? String,
+            let pageIndex = args["pageIndex"] as? Int,
+            let doc = pdfDocuments[docId],
+            let page = doc.page(at: pageIndex) else {
+        result(FlutterError(code: "not_found", message: "PDF page not found", details: nil))
+        return
+      }
+      let requestedWidth = (args["maxWidth"] as? NSNumber)?.intValue ?? 1440
+      let maxEdge: CGFloat = 2880
+      let maxWidth = min(CGFloat(max(requestedWidth, 240)), maxEdge)
+      let bounds = page.bounds(for: .mediaBox)
+      guard bounds.width.isFinite, bounds.height.isFinite, bounds.minX.isFinite, bounds.minY.isFinite,
+            bounds.width > 0, bounds.height > 0 else {
+        result(FlutterError(code: "pdf_render_failed", message: "Invalid PDF page size", details: nil))
+        return
+      }
+      let scale = min(maxWidth / bounds.width, maxEdge / bounds.height)
+      guard scale.isFinite else {
+        result(FlutterError(code: "pdf_render_failed", message: "Invalid PDF page scale", details: nil))
+        return
+      }
+      let targetSize = CGSize(
+        width: min(maxEdge, max(1, (bounds.width * scale).rounded())),
+        height: min(maxEdge, max(1, (bounds.height * scale).rounded()))
+      )
+      let format = UIGraphicsImageRendererFormat()
+      format.scale = 1
+      let renderer = UIGraphicsImageRenderer(size: targetSize, format: format)
+      let image = renderer.image { ctx in
+        UIColor.white.setFill()
+        ctx.fill(CGRect(origin: .zero, size: targetSize))
+        ctx.cgContext.saveGState()
+        ctx.cgContext.translateBy(x: 0, y: targetSize.height)
+        ctx.cgContext.scaleBy(
+          x: targetSize.width / max(1, bounds.width),
+          y: -targetSize.height / max(1, bounds.height)
+        )
+        ctx.cgContext.translateBy(x: -bounds.minX, y: -bounds.minY)
+        page.draw(with: .mediaBox, to: ctx.cgContext)
+        ctx.cgContext.restoreGState()
+      }
+      guard let pngData = image.pngData() else {
+        result(FlutterError(code: "pdf_render_failed", message: "Failed to encode PDF page", details: nil))
+        return
+      }
+      result(FlutterStandardTypedData(bytes: pngData))
+    case "closeDocument":
+      if let args = call.arguments as? [String: Any],
+         let docId = args["docId"] as? String {
+        pdfDocuments.removeValue(forKey: docId)
+      }
+      result(nil)
+    default:
+      result(FlutterMethodNotImplemented)
     }
   }
 

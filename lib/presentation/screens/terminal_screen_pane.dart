@@ -223,6 +223,29 @@ class _TerminalKeyboardBridge {
   }
 }
 
+class _TerminalSearchBridge {
+  Object? _owner;
+  VoidCallback? _open;
+  VoidCallback? _toggle;
+
+  void attach(Object owner,
+      {required VoidCallback open, required VoidCallback toggle}) {
+    _owner = owner;
+    _open = open;
+    _toggle = toggle;
+  }
+
+  void detach(Object owner) {
+    if (!identical(_owner, owner)) return;
+    _owner = null;
+    _open = null;
+    _toggle = null;
+  }
+
+  void open() => _open?.call();
+  void toggle() => _toggle?.call();
+}
+
 class _TerminalPane extends StatefulWidget {
   const _TerminalPane({
     super.key,
@@ -235,6 +258,9 @@ class _TerminalPane extends StatefulWidget {
     this.imeSuggestions = false,
     this.autoResize = true,
     this.keyboard,
+    this.searchBridge,
+    this.highlightEnabled = false,
+    this.highlightRules = const [],
     this.onActivate,
     this.hasTopRightOverlay = false,
   });
@@ -255,6 +281,9 @@ class _TerminalPane extends StatefulWidget {
 
   /// Set only on the pane that receives toolbar keyboard requests.
   final _TerminalKeyboardBridge? keyboard;
+  final _TerminalSearchBridge? searchBridge;
+  final bool highlightEnabled;
+  final List<TerminalHighlightRule> highlightRules;
 
   /// Called when the user interacts with or focuses this pane.
   final VoidCallback? onActivate;
@@ -281,14 +310,32 @@ class _TerminalPaneState extends State<_TerminalPane> {
   Offset? _copyHoldOrigin;
   bool _copySnapshotOpen = false;
   late bool _alternateScreen;
+  late TerminalKeywordDecorator _keywordDecorator;
+  late TerminalSearchController _searchController;
+  late CompositeTerminalLineDecorator _lineDecorator;
 
   @override
   void initState() {
     super.initState();
     _alternateScreen = widget.session.terminal.isUsingAltBuffer;
+    _keywordDecorator = TerminalKeywordDecorator(
+      enabled: widget.highlightEnabled,
+      rules: widget.highlightRules,
+    );
+    _searchController = TerminalSearchController(widget.session.terminal);
+    _searchController.addListener(_onSearchControllerChanged);
+    _lineDecorator = CompositeTerminalLineDecorator(
+      keywordDecorator: _keywordDecorator,
+      searchController: _searchController,
+    );
     widget.session.terminal.addListener(_onTerminalChanged);
     _focusNode.addListener(_onFocusChanged);
     widget.keyboard?.attach(this, _showKeyboard, focused: _focusNode.hasFocus);
+    widget.searchBridge?.attach(
+      this,
+      open: _openSearch,
+      toggle: _toggleSearch,
+    );
     if (widget.pictureInPicture) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _sendPipUpdate());
     }
@@ -308,12 +355,36 @@ class _TerminalPaneState extends State<_TerminalPane> {
       widget.keyboard
           ?.attach(this, _showKeyboard, focused: _focusNode.hasFocus);
     }
+    if (!identical(oldWidget.searchBridge, widget.searchBridge)) {
+      oldWidget.searchBridge?.detach(this);
+      widget.searchBridge?.attach(
+        this,
+        open: _openSearch,
+        toggle: _toggleSearch,
+      );
+    }
+    if (oldWidget.highlightEnabled != widget.highlightEnabled ||
+        !identical(oldWidget.highlightRules, widget.highlightRules)) {
+      _keywordDecorator.updateRules(
+        enabled: widget.highlightEnabled,
+        rules: widget.highlightRules,
+      );
+    }
     if (oldWidget.session.id != widget.session.id ||
         oldWidget.session.terminal != widget.session.terminal) {
       oldWidget.session.terminal.removeListener(_onTerminalChanged);
       widget.session.terminal.addListener(_onTerminalChanged);
       _alternateScreen = widget.session.terminal.isUsingAltBuffer;
       _controller.clearSelection();
+      _searchController.removeListener(_onSearchControllerChanged);
+      _lineDecorator.dispose();
+      _searchController.dispose();
+      _searchController = TerminalSearchController(widget.session.terminal);
+      _searchController.addListener(_onSearchControllerChanged);
+      _lineDecorator = CompositeTerminalLineDecorator(
+        keywordDecorator: _keywordDecorator,
+        searchController: _searchController,
+      );
     }
     if (!oldWidget.pictureInPicture && widget.pictureInPicture) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _sendPipUpdate());
@@ -327,6 +398,11 @@ class _TerminalPaneState extends State<_TerminalPane> {
   void dispose() {
     widget.session.terminal.removeListener(_onTerminalChanged);
     widget.keyboard?.detach(this);
+    widget.searchBridge?.detach(this);
+    _searchController.removeListener(_onSearchControllerChanged);
+    _lineDecorator.dispose();
+    _keywordDecorator.dispose();
+    _searchController.dispose();
     _pictureInPictureUpdateTimer?.cancel();
     _copyHoldTimer?.cancel();
     _controller.dispose();
@@ -370,6 +446,7 @@ class _TerminalPaneState extends State<_TerminalPane> {
       _copyHoldTimer?.cancel();
       setState(() => _alternateScreen = alternate);
     }
+    _searchController.onTerminalOutput();
     if (_controller.selection != null &&
         _controller.selectionFor(widget.session.terminal.buffer) == null) {
       _controller.clearSelection();
@@ -435,10 +512,20 @@ class _TerminalPaneState extends State<_TerminalPane> {
       searchHitBackgroundCurrent: scheme.primaryContainer,
       searchHitForeground: scheme.onSurface,
     );
+    _searchController.updateColors(
+      matchBackground:
+          terminalTheme.searchHitBackground.withValues(alpha: 0.72),
+      activeBackground: terminalTheme.searchHitBackgroundCurrent,
+      activeForeground: terminalTheme.searchHitForeground,
+    );
     return ColoredBox(
       color: paneBackground,
       child: AnimatedBuilder(
-        animation: Listenable.merge([_controller, _scrollController]),
+        animation: Listenable.merge([
+          _controller,
+          _scrollController,
+          _searchController,
+        ]),
         child: _terminalContent(terminalTheme),
         builder: (context, terminalContent) {
           final selection = _controller
@@ -477,7 +564,8 @@ class _TerminalPaneState extends State<_TerminalPane> {
               if (!widget.pictureInPicture &&
                   (selection != null || _alternateScreen))
                 Positioned(
-                  top: widget.hasTopRightOverlay ? 46 : 10,
+                  top: (widget.hasTopRightOverlay ? 46 : 10) +
+                      (_searchController.isOpen ? 56 : 0),
                   right: 10,
                   child: FilledButton.tonalIcon(
                     key: const ValueKey('copy-terminal-selection'),
@@ -486,6 +574,17 @@ class _TerminalPaneState extends State<_TerminalPane> {
                         : _copySelection,
                     icon: const Icon(Icons.copy_outlined, size: 18),
                     label: const LText('复制'),
+                  ),
+                ),
+              if (!widget.pictureInPicture && _searchController.isOpen)
+                Positioned(
+                  top: widget.hasTopRightOverlay ? 44 : 8,
+                  left: 8,
+                  right: 8,
+                  child: TerminalSearchBar(
+                    controller: _searchController,
+                    onJumpToActive: _jumpToActiveSearchMatch,
+                    onClose: _searchController.close,
                   ),
                 ),
             ],
@@ -555,6 +654,8 @@ class _TerminalPaneState extends State<_TerminalPane> {
               deleteDetection: true,
               focusNode: _focusNode,
               autofocus: !widget.pictureInPicture && widget.tapToKeyboard,
+              onKeyEvent: _handleSearchKeyEvent,
+              lineDecorator: widget.pictureInPicture ? null : _lineDecorator,
               padding: const EdgeInsets.all(8),
               textStyle: TerminalStyle(
                   fontSize: widget.fontSize, fontFamily: 'monospace'),
@@ -562,6 +663,67 @@ class _TerminalPaneState extends State<_TerminalPane> {
           ),
         ),
       );
+
+  String _lastJumpedQuery = '';
+  int _lastJumpedMatchCount = 0;
+
+  void _openSearch() {
+    _searchController.open();
+  }
+
+  void _toggleSearch() {
+    if (_searchController.isOpen) {
+      _searchController.close();
+    } else {
+      _searchController.open();
+    }
+  }
+
+  void _onSearchControllerChanged() {
+    if (!mounted || !_searchController.isOpen) return;
+    if (_searchController.isSearching) return;
+    final query = _searchController.query;
+    final count = _searchController.matchCount;
+    if (query.isNotEmpty &&
+        count > 0 &&
+        (query != _lastJumpedQuery || _lastJumpedMatchCount == 0)) {
+      _lastJumpedQuery = query;
+      _lastJumpedMatchCount = count;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _jumpToActiveSearchMatch();
+      });
+    } else if (query.isEmpty || count == 0) {
+      _lastJumpedQuery = query;
+      _lastJumpedMatchCount = count;
+    }
+  }
+
+  void _jumpToActiveSearchMatch() {
+    final lineIndex = _searchController.activeMatchLineIndex;
+    if (lineIndex == null) return;
+    final render = _terminalViewKey.currentState?.renderTerminal;
+    if (render == null || !render.attached || !_scrollController.hasClients) {
+      return;
+    }
+    final lineHeight = render.lineHeight;
+    final pos = _scrollController.position;
+    final target =
+        (lineIndex * lineHeight - (pos.viewportDimension - lineHeight) / 2)
+            .clamp(0.0, pos.maxScrollExtent);
+    _scrollController.jumpTo(target);
+  }
+
+  KeyEventResult _handleSearchKeyEvent(FocusNode _, KeyEvent event) {
+    if (event is KeyDownEvent) {
+      final hardware = HardwareKeyboard.instance;
+      if ((hardware.isControlPressed || hardware.isMetaPressed) &&
+          event.logicalKey == LogicalKeyboardKey.keyF) {
+        _openSearch();
+        return KeyEventResult.handled;
+      }
+    }
+    return KeyEventResult.ignored;
+  }
 
   /// Opens the copy sheet for a full-screen app. When the screen is split
   /// into framed panes (zellij), the sheet starts with the pane under [at]

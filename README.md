@@ -1,6 +1,6 @@
 # Netcatty Mobile
 
-> 这是 pandablin 的安卓定制分支，基于 [wxte/Netcatty-mobile](https://github.com/wxte/Netcatty-mobile)（其上游为 [kmh1145/Netcatty-mobile](https://github.com/kmh1145/Netcatty-mobile)）。持续同步上游功能，并保留本分支的命令分组、自有 GitHub OAuth、同步兼容性和安全修复。安装包见本仓库 [Releases](https://github.com/pandablin/Netcatty-mobile/releases)，每个版本的改动见 [docs/releases](docs/releases)。
+> 这是 pandablin 的 Android / iOS 定制分支，基于 [wxte/Netcatty-mobile](https://github.com/wxte/Netcatty-mobile)（其上游为 [kmh1145/Netcatty-mobile](https://github.com/kmh1145/Netcatty-mobile)）。持续同步上游功能，并保留本分支的命令分组、自有 GitHub OAuth、同步兼容性和安全修复。安装包见本仓库 [Releases](https://github.com/pandablin/Netcatty-mobile/releases)，每个版本的改动见 [docs/releases](docs/releases)。
 
 ### 本分支保留的定制
 
@@ -20,7 +20,14 @@
 - **进程管理**：性能监控里展开 CPU / 内存可看占用最高的进程；完整进程页支持搜索、按 CPU / 内存 / PID / 名称 / 用户排序、暂停 / 继续 / 结束 / 强制结束和调整优先级（参考桌面版系统管理）。
 - **网络详情**：性能监控的网络卡片可展开查看吞吐最高的端口和来源 IP；完整的「网络连接」页按端口、来源 IP、单条连接查看实时收发速率和对应进程，可筛选入站 / 出站、按吞吐或连接数排序、搜索、复制 IP。
 - **灵动岛**：切到后台时显示连接、时长和最近命令；Catty 处理中时显示进度，回答完成、出错或等你确认命令时弹出提醒并响铃（可选用定位保持后台，让灵动岛在后台实时更新；不开时用系统通知提醒）。
-- **其他**：iOS 图标去黑框；启动屏跟随系统深浅色；性能监控按需采样；CI 推送到 main 时自动发布 Release。
+- **其他**：iOS 图标去黑框；启动屏跟随系统深浅色；性能监控按需采样。推送到 main 会运行 CI，新版本通过检查后自动发布。
+
+### 上游 #58 合入的功能
+
+- **终端缓冲区搜索与关键字高亮**。在终端菜单中搜索最近 10,000 行，支持大小写、正则和上/下跳转。在「设置 → 终端与连接」中管理关键字高亮规则。
+- **SSH 密钥生成**。可在手机端生成 Ed25519 或 RSA 密钥对，并保存到加密保险库。
+- **主机状态**。可选开启已保存主机的 TCP 延迟探测，默认关闭。主机菜单可复制不含凭据的连接信息。
+- **SFTP**。支持图片、日志和 PDF 预览，并按主机保存目录书签与最近访问路径。
 
 Netcatty 的 Android / iOS 移动端实现：一个面向服务器管理、SSH 终端、SFTP 文件管理和远程运维的开源工作台。
 
@@ -34,8 +41,8 @@ Netcatty 的 Android / iOS 移动端实现：一个面向服务器管理、SSH �
 
 - **完整的移动连接管理**：可直接在手机上新增和编辑 SSH、Telnet 连接，配置密码、私钥、私钥口令、跳板机、HTTP/SOCKS5 代理、启动命令、环境变量、保活和连接超时。
 - **为触屏设计的终端**：支持同一服务器多个标签页、拖动排序、分屏、全屏、可调文本选区与复制、中文输入、系统安全键盘、可作用于软键盘的 Ctrl/Alt/Shift、自定义快捷键、画中画、连接终止和 Android 前台服务保活。
-- **单栏 / 双栏 SFTP**：按场景切换完整宽度单栏或跨设备双栏；两侧可独立选择服务器或手机目录，支持跨服务器传输、上传、下载、分享、重命名、删除、文本编辑和实时传输进度。大文件全程流式处理，并针对 iOS 调整了并发与界面刷新频率。
-- **系统管理面板**：在终端内集中管理远程进程、Docker 容器与镜像、Docker Compose 项目、systemd/OpenRC 服务和 tmux 会话。
+- **单栏 / 双栏 SFTP**：按场景切换完整宽度单栏或跨设备双栏；两侧可独立选择服务器或手机目录，支持跨服务器传输、上传、下载、分享、重命名、删除、目录书签、图片/流式日志/PDF/文本预览与编辑及实时传输进度。大文件全程流式处理，并针对 iOS 调整了并发与界面刷新频率。
+- **系统管理面板**：在终端内集中管理远程进程、Docker 容器与镜像、Docker Compose 项目、systemd/OpenRC 服务、Caddy 和 tmux 会话。
 - **服务器状态一目了然**：连接后自动识别系统和发行版图标，可查看 CPU、内存、磁盘、网络吞吐、负载与运行时间。
 - **与桌面端兼容的保险库**：支持 WebDAV、GitHub OAuth/Gist 和 S3 云同步，可选开启自动同步；手动同步统一为一个“立即同步”入口，并使用与桌面端一致的 base/local/remote 三方合并、删除墓碑与写入前版本校验，避免 PC 已删除的主机和密钥被手机旧数据重新上传。
 - **完整中英文界面**：可在设置中切换中文或英文，界面文案覆盖由自动化测试持续检查。
@@ -66,7 +73,7 @@ Netcatty 的 Android / iOS 移动端实现：一个面向服务器管理、SSH �
   </tr>
 </table>
 
-- **系统管理面板**直接复用当前 SSH 会话，可搜索、筛选和操作远程进程，管理 Docker 容器、镜像、Compose 项目、systemd/OpenRC 服务与 Caddy 反向代理，并创建或重新连接 tmux Session。危险操作会先进行二次确认。
+- **系统管理面板**直接复用当前 SSH 会话，可搜索、筛选和操作远程进程，管理 Docker 容器、镜像、Compose 项目、systemd/OpenRC 服务和 Caddy 反向代理，并创建或重新连接 tmux Session。危险操作会先进行二次确认。
 - **性能监控面板**连接后自动识别操作系统、发行版、主机名和内核，以卡片形式实时呈现资源占用和网络吞吐，不需要在多个命令之间来回切换。
 
 ## 更多界面
