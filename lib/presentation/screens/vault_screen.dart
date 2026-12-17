@@ -1,13 +1,18 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:netcatty_mobile/presentation/localization/localized_widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../application/host_probe_controller.dart';
 import '../../application/session_controller.dart';
 import '../../application/settings_controller.dart';
 import '../../application/vault_controller.dart';
 import '../../domain/models/host.dart';
 import '../../infrastructure/ssh/host_auth_resolver.dart';
+import '../../infrastructure/ssh/host_connection_info_formatter.dart';
+import '../../infrastructure/ssh/host_probe_service.dart';
 import '../../application/home_navigation.dart';
 import '../../application/host_sorting.dart';
 import '../widgets/empty_state.dart';
@@ -25,7 +30,8 @@ class VaultScreen extends ConsumerStatefulWidget {
   ConsumerState<VaultScreen> createState() => _VaultScreenState();
 }
 
-class _VaultScreenState extends ConsumerState<VaultScreen> {
+class _VaultScreenState extends ConsumerState<VaultScreen>
+    with WidgetsBindingObserver {
   static const _capsule = OutlineInputBorder(
     borderRadius: BorderRadius.all(Radius.circular(22)),
     borderSide: BorderSide.none,
@@ -33,11 +39,105 @@ class _VaultScreenState extends ConsumerState<VaultScreen> {
 
   final _search = TextEditingController();
   String? _group;
+  late final HostProbeController _probeController;
+  ProviderSubscription<int>? _tabSubscription;
+  ProviderSubscription<(bool, int)>? _probeSettingsSubscription;
+  ProviderSubscription<VaultState>? _vaultSubscription;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _probeController = ref.read(hostProbeControllerProvider.notifier);
+
+    _tabSubscription = ref.listenManual<int>(
+      homeTabProvider,
+      (previous, next) {
+        if (next != homeTabIndex) {
+          _probeController.cancelAll();
+        } else if (ref.read(settingsControllerProvider).hostProbeEnabled) {
+          _scheduleProbe();
+        }
+      },
+    );
+
+    _probeSettingsSubscription = ref.listenManual<(bool, int)>(
+      settingsControllerProvider.select(
+        (s) => (s.hostProbeEnabled, s.hostProbeTimeoutMs),
+      ),
+      (previous, next) {
+        if (!next.$1) {
+          _probeController.clear();
+        } else {
+          _scheduleProbe(force: previous != null && previous.$2 != next.$2);
+        }
+      },
+    );
+
+    _vaultSubscription = ref.listenManual<VaultState>(
+      vaultControllerProvider,
+      (previous, next) {
+        if (ref.read(settingsControllerProvider).hostProbeEnabled &&
+            ref.read(homeTabProvider) == homeTabIndex &&
+            (next.data?.hosts.isNotEmpty ?? false)) {
+          _scheduleProbe();
+        }
+      },
+    );
+
+    if (ref.read(settingsControllerProvider).hostProbeEnabled) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _scheduleProbe();
+      });
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.hidden) {
+      _probeController.cancelAll();
+    } else if (state == AppLifecycleState.resumed &&
+        ref.read(homeTabProvider) == homeTabIndex &&
+        ref.read(settingsControllerProvider).hostProbeEnabled) {
+      _scheduleProbe();
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _tabSubscription?.close();
+    _probeSettingsSubscription?.close();
+    _vaultSubscription?.close();
+    _probeController.cancelAll();
+    _search.dispose();
+    super.dispose();
+  }
+
+  void _scheduleProbe({bool force = false}) {
+    if (!mounted) return;
+    if (ref.read(homeTabProvider) != homeTabIndex) return;
+    final vault = ref.read(vaultControllerProvider).data;
+    if (vault == null || vault.hosts.isEmpty) return;
+    final settings = ref.read(settingsControllerProvider);
+    unawaited(
+      _probeController.probeHosts(
+        vault.hosts,
+        groupConfigs: vaultGroupConfigsOf(vault),
+        keys: vault.keys,
+        timeout: Duration(milliseconds: settings.hostProbeTimeoutMs),
+        force: force,
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(vaultControllerProvider);
     final settings = ref.watch(settingsControllerProvider);
+    final probeResults = ref.watch(hostProbeControllerProvider);
     final connectedHostIds = ref
         .watch(
           sessionControllerProvider.select(
@@ -98,6 +198,15 @@ class _VaultScreenState extends ConsumerState<VaultScreen> {
                       ),
                 ),
                 const Spacer(),
+                if (settings.hostProbeEnabled) ...[
+                  GlassIconButton(
+                    key: const ValueKey('vault-probe-refresh'),
+                    tooltip: localized('探测延迟'),
+                    onPressed: () => _scheduleProbe(force: true),
+                    icon: const Icon(Icons.network_ping),
+                  ),
+                  const SizedBox(width: 10),
+                ],
                 ApplePopupMenuButton<String>(
                   key: const ValueKey('vault-view-menu'),
                   tooltip: localized('服务器视图'),
@@ -106,6 +215,8 @@ class _VaultScreenState extends ConsumerState<VaultScreen> {
                         ref.read(settingsControllerProvider.notifier);
                     if (value == 'reorder') {
                       _reorderHosts();
+                    } else if (value == 'probe') {
+                      _scheduleProbe(force: true);
                     } else if (value.startsWith('sort:')) {
                       notifier.update(
                         settings.copyWith(hostSortMode: value.substring(5)),
@@ -144,6 +255,12 @@ class _VaultScreenState extends ConsumerState<VaultScreen> {
                       label: '调整顺序…',
                       icon: Icons.swap_vert,
                       startsSection: true,
+                    ),
+                    const AppleMenuEntry(
+                      key: ValueKey('vault-probe-menu-item'),
+                      value: 'probe',
+                      label: '刷新在线状态',
+                      icon: Icons.network_ping,
                     ),
                   ],
                   // The menu button handles the tap; the glass button is
@@ -239,8 +356,14 @@ class _VaultScreenState extends ConsumerState<VaultScreen> {
                         ),
                       )
                     : RefreshIndicator(
-                        onRefresh: () =>
-                            ref.read(vaultControllerProvider.notifier).load(),
+                        onRefresh: () async {
+                          await ref
+                              .read(vaultControllerProvider.notifier)
+                              .load();
+                          if (settings.hostProbeEnabled) {
+                            _scheduleProbe(force: true);
+                          }
+                        },
                         child: switch (viewMode) {
                           'grid' => GridView.builder(
                               padding:
@@ -262,6 +385,7 @@ class _VaultScreenState extends ConsumerState<VaultScreen> {
                                 host: hosts[index],
                                 connected:
                                     connectedHostIds.contains(hosts[index].id),
+                                probeResult: probeResults[hosts[index].id],
                                 onTap: () => _onHostTap(hosts[index]),
                                 onLongPress: (item) =>
                                     _onHostLongPress(hosts[index], item),
@@ -272,6 +396,7 @@ class _VaultScreenState extends ConsumerState<VaultScreen> {
                               hosts: hosts,
                               bottomPadding: listBottom,
                               connectedHostIds: connectedHostIds,
+                              probeResults: probeResults,
                               onTap: _onHostTap,
                               onLongPress: _onHostLongPress,
                               onEdit: _editHost,
@@ -286,6 +411,7 @@ class _VaultScreenState extends ConsumerState<VaultScreen> {
                                 host: hosts[index],
                                 connected:
                                     connectedHostIds.contains(hosts[index].id),
+                                probeResult: probeResults[hosts[index].id],
                                 onTap: () => _onHostTap(hosts[index]),
                                 onLongPress: (item) =>
                                     _onHostLongPress(hosts[index], item),
@@ -414,28 +540,33 @@ class _VaultScreenState extends ConsumerState<VaultScreen> {
       context: context,
       anchor: globalRectOf(item),
       preview: _HostPreview(host: host, connected: connected),
-      actions: const [
-        ContextMenuAction(
+      actions: [
+        const ContextMenuAction(
           value: _HostMenu.connect,
           label: '连接',
           icon: Icons.terminal,
         ),
-        ContextMenuAction(
+        const ContextMenuAction(
           value: _HostMenu.copyIp,
           label: '复制 IP',
           icon: Icons.copy_rounded,
         ),
-        ContextMenuAction(
+        const ContextMenuAction(
+          value: _HostMenu.copyConnectionInfo,
+          label: '复制连接信息',
+          icon: Icons.assignment_outlined,
+        ),
+        const ContextMenuAction(
           value: _HostMenu.details,
           label: '查看详情',
           icon: Icons.info_outline,
         ),
-        ContextMenuAction(
+        const ContextMenuAction(
           value: _HostMenu.edit,
           label: '编辑',
           icon: Icons.edit_outlined,
         ),
-        ContextMenuAction(
+        const ContextMenuAction(
           value: _HostMenu.delete,
           label: '删除',
           icon: Icons.delete_outline,
@@ -449,6 +580,8 @@ class _VaultScreenState extends ConsumerState<VaultScreen> {
         _connect(host);
       case _HostMenu.copyIp:
         _copyHostIp(host);
+      case _HostMenu.copyConnectionInfo:
+        await _copyHostConnectionInfo(host);
       case _HostMenu.details:
         _showHostDetails(host);
       case _HostMenu.edit:
@@ -464,6 +597,19 @@ class _VaultScreenState extends ConsumerState<VaultScreen> {
       const SnackBar(
         content: LText('已复制 IP'),
         duration: Duration(seconds: 2),
+      ),
+    );
+  }
+
+  Future<void> _copyHostConnectionInfo(HostProfile host) async {
+    final vault = await ref.read(vaultControllerProvider.notifier).ready();
+    final info = formatHostConnectionInfoForAgent(host, vault);
+    await Clipboard.setData(ClipboardData(text: info));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: LText('已复制服务器连接信息（不含私钥内容）'),
+        duration: Duration(seconds: 3),
       ),
     );
   }
@@ -973,12 +1119,14 @@ class _HostTree extends StatelessWidget {
     required this.onLongPress,
     required this.onEdit,
     this.connectedHostIds = const {},
+    this.probeResults = const {},
     this.bottomPadding = 12,
   });
 
   final double bottomPadding;
   final List<HostProfile> hosts;
   final Set<String> connectedHostIds;
+  final Map<String, HostProbeResult> probeResults;
   final ValueChanged<HostProfile> onTap;
   final void Function(HostProfile host, BuildContext item) onLongPress;
   final ValueChanged<HostProfile> onEdit;
@@ -1037,10 +1185,20 @@ class _HostTree extends StatelessWidget {
                     title: LText(host.label),
                     subtitle:
                         LText('${host.username}@${host.hostname}:${host.port}'),
-                    trailing: IconButton(
-                      tooltip: localized('编辑'),
-                      onPressed: () => onEdit(host),
-                      icon: const Icon(Icons.more_vert),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (probeResults[host.id] != null)
+                          _HostProbeBadge(
+                            hostId: host.id,
+                            result: probeResults[host.id]!,
+                          ),
+                        IconButton(
+                          tooltip: localized('编辑'),
+                          onPressed: () => onEdit(host),
+                          icon: const Icon(Icons.more_vert),
+                        ),
+                      ],
                     ),
                   ),
                 ),
@@ -1104,9 +1262,11 @@ class _HostCard extends StatelessWidget {
     required this.onLongPress,
     required this.onEdit,
     this.connected = false,
+    this.probeResult,
   });
   final HostProfile host;
   final bool connected;
+  final HostProbeResult? probeResult;
   final VoidCallback onTap;
 
   /// Receives the item's context, to anchor the context menu.
@@ -1137,6 +1297,15 @@ class _HostCard extends StatelessWidget {
                 Row(
                   children: [
                     _HostIcon(host: host, size: 32, connected: connected),
+                    if (probeResult != null) ...[
+                      const SizedBox(width: 6),
+                      Flexible(
+                        child: _HostProbeBadge(
+                          hostId: host.id,
+                          result: probeResult!,
+                        ),
+                      ),
+                    ],
                     const Spacer(),
                     if (host.pinned) const Icon(Icons.push_pin, size: 14),
                     IconButton(
@@ -1191,9 +1360,11 @@ class _HostTile extends StatelessWidget {
     required this.onLongPress,
     required this.onEdit,
     this.connected = false,
+    this.probeResult,
   });
   final HostProfile host;
   final bool connected;
+  final HostProbeResult? probeResult;
   final VoidCallback onTap;
 
   /// Receives the item's context, to anchor the context menu.
@@ -1219,17 +1390,104 @@ class _HostTile extends StatelessWidget {
             style: Theme.of(context).textTheme.titleSmall,
           ),
           subtitle: LText('${host.username}@${host.hostname}:${host.port}'),
-          trailing: IconButton(
-            onPressed: onEdit,
-            icon: const Icon(Icons.more_vert),
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (probeResult != null)
+                _HostProbeBadge(hostId: host.id, result: probeResult!),
+              IconButton(
+                onPressed: onEdit,
+                icon: const Icon(Icons.more_vert),
+              ),
+            ],
           ),
         ),
       );
 }
 
+class _HostProbeBadge extends StatelessWidget {
+  const _HostProbeBadge({required this.hostId, required this.result});
+
+  final String hostId;
+  final HostProbeResult result;
+
+  static String _proxiedNoteLabel(String? note) {
+    if (note == 'jump') {
+      return '跳板';
+    }
+    if (note == 'mosh') {
+      return 'Mosh';
+    }
+    return '代理';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final muted = Theme.of(context).colorScheme.onSurfaceVariant;
+    final (Color color, String label) = switch (result.status) {
+      HostProbeStatus.online => () {
+          final ms = result.latencyMs ?? 0;
+          final c = ms < 80
+              ? const Color(0xff2fb344)
+              : ms <= 200
+                  ? const Color(0xffe6a23c)
+                  : const Color(0xfff97316);
+          return (c, '${ms}ms');
+        }(),
+      HostProbeStatus.unreachable => (const Color(0xffef4444), localized('离线')),
+      HostProbeStatus.proxied => (
+          muted,
+          localized(_proxiedNoteLabel(result.note)),
+        ),
+      HostProbeStatus.probing => (muted, '…'),
+      HostProbeStatus.idle => (muted, ''),
+    };
+    if (result.status == HostProbeStatus.idle) return const SizedBox.shrink();
+    return Container(
+      key: ValueKey('host-probe-badge-$hostId'),
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 6,
+            height: 6,
+            decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+          ),
+          const SizedBox(width: 4),
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: color,
+                fontSize: 10.5,
+                fontWeight: FontWeight.w600,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 enum _HostAction { connect, edit }
 
-enum _HostMenu { connect, copyIp, details, edit, delete }
+enum _HostMenu {
+  connect,
+  copyIp,
+  copyConnectionInfo,
+  details,
+  edit,
+  delete,
+}
 
 /// The lifted card shown above the long-press menu.
 class _HostPreview extends StatelessWidget {
